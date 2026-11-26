@@ -1,0 +1,17 @@
+{
+  "name": "company-hq",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Internal Company HQ – ticket and operations management (Node.js + PostgreSQL)",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --env-file=.env server.js",
+    "test": "node test/smoke.mjs",
+    "migrate:sqlite": "node --disable-warning=ExperimentalWarning scripts/migrate-sqlite-to-pg.mjs"
+  },
+  "dependencies": {
+    "pg": "^8.13.0"
+  }
+}

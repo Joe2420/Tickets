@@ -1,0 +1,120 @@
+# Company HQ – Project Status
+
+_Last updated: 2026-11-26 · 7 phases complete · database migrated from SQLite to PostgreSQL (Neon)_
+
+## How to run
+Requires **Node 20+** (22 recommended) and a PostgreSQL database (Neon in production).
+
+```
+npm install
+cp .env.example .env     # fill in DATABASE_URL (never commit .env)
+npm run dev              # http://localhost:3000  (loads .env)
+npm start                # production: reads real environment variables
+TEST_DATABASE_URL=... npm test   # separate test database, never production
+```
+On the first start with an empty `users` table a manager account is created from
+`ADMIN_EMAIL` / `ADMIN_PASSWORD`. A password you set is never logged; if you set none,
+one is generated and printed once.
+
+## Environment variables
+| Variable | Required | Notes |
+|---|---|---|
+| `DATABASE_URL` | yes | Neon **pooled** connection string. Secret. The app exits with a message if it is missing. |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | first run only | Used only while the users table is empty. |
+| `APP_TIMEZONE` | no | Calendar day used for "overdue". Default `Europe/Luxembourg`. |
+| `DB_POOL_MAX` | no | Default 5. |
+| `PORT` | no | Set by Render. |
+| `NODE_VERSION` | Render | Set to `22`. |
+| `TEST_DATABASE_URL` | tests only | Must differ from `DATABASE_URL`. |
+`DB_PATH` is no longer used.
+
+## Neon setup
+1. neon.com → create a project (pick the region closest to your Render region).
+2. Dashboard → **Connect** → choose the **pooled** connection (host contains `-pooler`) → copy the string.
+3. Render → service → **Environment** → add `DATABASE_URL` (paste there only), `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `NODE_VERSION=22`.
+4. Render: Build command `npm install`, Start command `npm start`. Optional health check path `/healthz`
+   (does not touch the database; `/healthz?db=1` does).
+5. Deploy. The schema is created on first start (`schema_migrations` table, append-only, never destructive).
+6. If connecting fails with a channel-binding message, remove `&channel_binding=require` from the URL.
+Neon free tier suspends idle databases; the first request after a pause can take a few seconds (the app retries on startup and allows 20 s to connect).
+
+## Importing old SQLite data (optional)
+Data that lived on Render's free disk is gone after a restart unless you still have the file
+(e.g. a local `data/hq.sqlite`). To import it into an EMPTY Neon database (Node 22.13+):
+```
+DATABASE_URL=... node scripts/migrate-sqlite-to-pg.mjs path/to/hq.sqlite --dry-run   # verify only
+DATABASE_URL=... node scripts/migrate-sqlite-to-pg.mjs path/to/hq.sqlite             # real copy
+```
+Runs in one transaction, keeps ids and password hashes, refuses a non-empty target, verifies row counts.
+Sessions are not copied (people sign in again).
+
+## Technology stack
+- **Backend:** Node `http` + PostgreSQL via `pg` (the only dependency). Connection pool, transactions for multi-step writes.
+- **Frontend:** vanilla ES modules SPA, hash router, no framework/build.
+- **Auth:** email + password (scrypt), bearer session tokens stored in DB (14 days), login rate limit.
+- **Roles:** `manager` (everything) and `employee`.
+
+## Architecture
+```
+server.js                 entry: connects (retries), migrates schema, seeds first manager, starts HTTP, graceful SIGTERM
+server/db.js              pool + query wrapper + append-only migrations (users, sessions, tickets, comments, activity)
+server/auth.js            password hashing, sessions, first-run admin
+server/app.js             all API routes + static serving + validation
+public/index.html         shell
+public/css/styles.css     design tokens + components (light/dark, responsive)
+public/js/app.js          layout, login, router (ROUTES + NAV arrays), change-password
+public/js/api.js          fetch wrapper
+public/js/ui.js           escaping, icons, badges, dates, activity sentences
+public/js/modal.js        accessible <dialog> helper
+public/js/theme.js        applies saved theme before first paint
+public/js/views/          dashboard, tickets, ticket-detail, ticket-new,
+                          board, employees, activity (each exports render())
+scripts/migrate-sqlite-to-pg.mjs   one-off SQLite → PostgreSQL import
+test/smoke.mjs            API + database workflow tests (isolated schema per run)
+```
+Adding a screen: create `views/x.js`, add to `ROUTES` (and `NAV`) in `app.js`.
+
+## Screens
+| Screen | Route | Who |
+|---|---|---|
+| Dashboard | `#/dashboard` | all (manager sees company-wide + workload) |
+| Ticket overview | `#/tickets` | all (search, filters, sort, URL-synced) |
+| Ticket details | `#/tickets/:id` | all (visible tickets only) |
+| Create ticket | `#/tickets/new` | all |
+| Kanban board | `#/board` | all (drag or Alt+←/→) |
+| Activity feed | `#/activity` | all (grouped by day, filter by type) |
+| Employee overview + admin | `#/employees` | managers only |
+
+## Permissions (enforced server-side)
+- Managers: see/edit all tickets, assign, **delete tickets** (confirmation dialog; comments and history are removed with it), manage users.
+- Employees: see only tickets they created or are assigned; create tickets
+  (may set assignee/due date at creation); change **status only** on tickets
+  assigned to them (detail page or board); comment on tickets they can see.
+- Everyone can change their own password (other sessions are signed out).
+- Managers can add, edit, reset password for, and deactivate/reactivate users
+  (cannot deactivate or change the role of their own account).
+
+## Design decisions
+- Linear/Stripe-inspired: neutral surfaces, indigo accent, 1px borders, soft shadows, system/Inter font stack.
+- Tokens as CSS variables; dark mode follows OS, toggle in sidebar (saved).
+- Priority = 3-bar glyph + label; status = dot + label (never color alone).
+- Strict CSP (`script-src 'self'`); all user content is HTML-escaped.
+- Dashboard opens with one overdue banner so management sees risk in seconds.
+- Board updates optimistically and rolls back with a message if the server refuses.
+
+## Verification done
+- Earlier (SQLite build): headless Chrome walkthroughs of every screen, dark mode, 390px mobile.
+- After the PostgreSQL port: `npm test` = 23 checks (auth, permissions, scoping, create/read/edit/comment/assign/delete,
+  cascade delete, filters/sort incl. NULL ordering, overdue, password change, expiry, deactivation, restart persistence,
+  concurrent first start, malformed URLs/NUL bytes/invalid dates, SQLite import incl. dry run and refusal) – all passed
+  against PostgreSQL 16.
+- **Limitation of that run:** the build sandbox has no network, so the real `pg` package and Neon were not available.
+  The tests ran through a psql-based stand-in for `pg` against a local PostgreSQL 16. Please run `npm install` and
+  `npm test` yourself once (use a Neon branch or local Postgres as `TEST_DATABASE_URL`) and commit the generated `package-lock.json`.
+
+## Known gaps / ideas for later
+- Ticket list capped at 500 rows (no pagination); board shows latest 20 completed.
+- No file attachments or notifications/email.
+- Bearer tokens in localStorage; serve behind HTTPS (Render does).
+- Planned next: calendar for reminders/deadlines (new `events` table), remove the ticket "category" (department) field,
+  foldable activity history and "Recent activity".
