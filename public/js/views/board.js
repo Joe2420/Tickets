@@ -5,22 +5,34 @@ const COLS = ['open', 'in_progress', 'waiting', 'completed'];
 const COMPLETED_LIMIT = 20;
 const RANK = { urgent: 4, high: 3, medium: 2, low: 1 };
 
-export async function render(root, { user }) {
-  let tickets = await get('/tickets?sort=priority&dir=desc');
-  let scope = 'all';
+const store = {
+  get: () => { try { return localStorage.getItem('board:view'); } catch { return null; } },
+  set: (v) => { try { localStorage.setItem('board:view', v); } catch {} },
+};
+
+export async function render(root, { user, query }) {
   const isMgr = user.role === 'manager';
+  const settings = await get('/settings');
+  // Personal board: tickets I created or am assigned to. Team board: everyone's tickets, if the manager shares it.
+  let teamOpen = isMgr || settings.team_board_visible_to === 'everyone';
+  let view = (query.get('view') || store.get()) === 'team' && teamOpen ? 'team' : 'personal';
+  let tickets = await get('/board?view=' + view);
   const canMove = (t) => isMgr || t.assignee_id === user.id;
 
   root.innerHTML = `
     <div class="page-head">
-      <div><h1>Board</h1>
-        <p id="hint">${isMgr ? 'Drag cards between columns to change their status.' : 'Drag your assigned tickets between columns to update their status.'}
-          <span class="faint">Keyboard: focus a card and press Alt + ← / →.</span></p></div>
-      <div style="display:flex;gap:10px;align-items:center">
-        <div class="seg" role="group" aria-label="Scope">
-          <button type="button" data-scope="all" class="on" aria-pressed="true">All</button>
-          <button type="button" data-scope="mine" aria-pressed="false">Mine</button>
-        </div>
+      <div><h1 id="title"></h1>
+        <p id="hint"></p></div>
+      <div class="board-tools">
+        ${teamOpen ? `<div class="seg" role="group" aria-label="Board">
+          <button type="button" data-view="personal">Personal</button>
+          <button type="button" data-view="team">Team</button>
+        </div>` : ''}
+        ${isMgr ? `<label class="share"><span>Team board visible to</span>
+          <select id="share" aria-label="Who can see the team board">
+            <option value="managers"${settings.team_board_visible_to === 'managers' ? ' selected' : ''}>Only managers</option>
+            <option value="everyone"${settings.team_board_visible_to === 'everyone' ? ' selected' : ''}>Everyone</option>
+          </select></label>` : ''}
         <a class="btn primary" href="#/tickets/new">${icon('plus')}New ticket</a>
       </div>
     </div>
@@ -30,14 +42,25 @@ export async function render(root, { user }) {
   const board = root.querySelector('#board');
   const live = root.querySelector('#live');
 
-  const visible = () => (scope === 'mine' ? tickets.filter((t) => t.assignee_id === user.id) : tickets);
+  const visible = () => tickets;
+  function head() {
+    root.querySelector('#title').textContent = view === 'team' ? 'Team board' : 'Personal board';
+    root.querySelector('#hint').innerHTML =
+      (view === 'team' ? 'Every ticket in the company. ' : 'Tickets you created or that are assigned to you. ') +
+      (isMgr ? 'Drag cards between columns to change their status.' : 'You can move the tickets assigned to you.') +
+      ' <span class="faint">Keyboard: focus a card and press Alt + ← / →.</span>';
+    root.querySelectorAll('[data-view]').forEach((b) => {
+      b.classList.toggle('on', b.dataset.view === view);
+      b.setAttribute('aria-pressed', b.dataset.view === view);
+    });
+  }
 
   function card(t) {
     const movable = canMove(t);
     return `<article class="kcard${t.overdue ? ' is-overdue' : ''}" data-id="${t.id}" draggable="${movable}" tabindex="0"
         aria-label="#${t.id} ${esc(t.title)}, ${esc(STATUS_LABEL[t.status])}">
-      <a href="#/tickets/${t.id}" draggable="false" class="kt">${esc(t.title)}</a>
-      <div class="km"><span class="mono faint">#${t.id}</span><span class="muted">${esc(t.category)}</span></div>
+      ${t.can_open ? `<a href="#/tickets/${t.id}" draggable="false" class="kt">${esc(t.title)}</a>` : `<span class="kt">${esc(t.title)}</span>`}
+      <div class="km"><span class="mono faint">#${t.id}</span></div>
       <div class="kf">
         ${priorityTag(t.priority)}
         <span class="kdue">${t.due_date ? dueLabel(t) : ''}</span>
@@ -126,16 +149,29 @@ export async function render(root, { user }) {
     if (i >= 0 && i < COLS.length) move(t.id, COLS[i], true);
   });
 
-  root.querySelector('.seg').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-scope]');
-    if (!b) return;
-    scope = b.dataset.scope;
-    root.querySelectorAll('.seg button').forEach((x) => {
-      x.classList.toggle('on', x === b);
-      x.setAttribute('aria-pressed', x === b);
-    });
-    draw();
+  async function show(next) {
+    try {
+      const list = await get('/board?view=' + next);
+      view = next;
+      tickets = list;
+      store.set(view);
+      head();
+      draw();
+    } catch (e) {
+      toast(e.message, 'err');
+    }
+  }
+  root.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => b.dataset.view !== view && show(b.dataset.view)));
+  root.querySelector('#share')?.addEventListener('change', async (e) => {
+    try {
+      const r = await patch('/settings', { team_board_visible_to: e.target.value });
+      toast(r.team_board_visible_to === 'everyone' ? 'The team board is now visible to everyone' : 'The team board is now visible to managers only');
+    } catch (ex) {
+      toast(ex.message, 'err');
+      e.target.value = settings.team_board_visible_to;
+    }
   });
 
+  head();
   draw();
 }

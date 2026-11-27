@@ -1,0 +1,20 @@
+[33mcommit 5f684741bffa71ef460ca056bf78f9d1c9909251[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32mmain[m[33m, [m[1;31morigin/main[m[33m, [m[1;31morigin/HEAD[m[33m)[m
+Author: Joe <joep0224@gmail.com>
+Date:   Fri Nov 27 20:45:31 2026 +0100
+
+    Describe your changes
+
+ PROJECT_STATUS.md                |  26 [32m++[m[31m-[m
+ public/css/styles.css            |  89 [32m+++++++[m
+ public/js/app.js                 |  24 [32m++[m
+ public/js/ui.js                  |  35 [32m+++[m
+ public/js/views/board.js         |  82 [32m+++++[m[31m--[m
+ public/js/views/calendar.js      | 203 [32m++++++++++++++++[m
+ public/js/views/dashboard.js     |  41 [32m+++[m[31m-[m
+ public/js/views/ticket-detail.js |  26 [32m++[m[31m-[m
+ public/js/views/ticket-new.js    |   3 [31m-[m
+ public/js/views/tickets.js       |  51 [32m++[m[31m--[m
+ server/app.js                    | 494 [32m+++++++++++++++++[m[31m----------------------[m
+ server/db.js                     |  33 [32m++[m[31m-[m
+ test/smoke.mjs                   | 182 [32m++++++++++++++[m[31m-[m
+ 13 files changed, 938 insertions(+), 351 deletions(-)

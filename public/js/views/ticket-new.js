@@ -13,8 +13,6 @@ export async function render(root, { navigate }) {
           <input type="text" id="title" maxlength="200" placeholder="e.g. Replace the broken projector in room 3" required></label>
         <label class="field full"><span>Description</span>
           <textarea id="description" maxlength="10000" placeholder="What happened, what is needed, and any context that helps."></textarea></label>
-        <label class="field"><span>Category</span>
-          <select id="category">${meta.categories.map((c) => `<option>${esc(c)}</option>`).join('')}</select></label>
         <label class="field"><span>Priority</span>
           <select id="priority">${meta.priorities.map((p) => `<option value="${p}"${p === 'medium' ? ' selected' : ''}>${PRIORITY_LABEL[p]}</option>`).join('')}</select></label>
         <label class="field"><span>Assign to <em class="faint" style="font-style:normal">(optional)</em></span>
@@ -48,7 +46,6 @@ export async function render(root, { navigate }) {
       const t = await post('/tickets', {
         title,
         description: form.querySelector('#description').value,
-        category: form.querySelector('#category').value,
         priority: form.querySelector('#priority').value,
         assignee_id: form.querySelector('#assignee').value || null,
         due_date: form.querySelector('#due').value || null,

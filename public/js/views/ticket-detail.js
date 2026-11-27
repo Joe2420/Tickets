@@ -1,7 +1,7 @@
 import { del, get, patch, post } from '../api.js';
 import { openModal } from '../modal.js';
 import {
-  esc, icon, avatar, person, priorityTag, statusBadge, dateOnly, dateTime, ago, toast,
+  bindFolds, foldOpen, esc, icon, avatar, person, priorityTag, statusBadge, dateOnly, dateTime, ago, toast,
   describeActivity, STATUS_LABEL, PRIORITY_LABEL,
 } from '../ui.js';
 
@@ -21,9 +21,10 @@ export async function render(root, { user, params, navigate }) {
     root.innerHTML = `
       <div class="crumbs"><a href="#/tickets">Tickets</a>${icon('chevron')}<span class="mono">#${t.id}</span></div>
       <div class="page-head">
-        <div style="min-width:0"><h1>${esc(t.title)}</h1>
+        <div style="min-width:0"><h1>${esc(t.title)}${t.archived ? ' <span class="tag-archived">Archived</span>' : ''}</h1>
           <p>Created by ${esc(t.creator_name)} · ${esc(ago(t.created_at))}</p></div>
         <div style="display:flex;gap:10px;align-items:center">${statusBadge(t.status)}
+          ${isMgr && t.status === 'completed' ? `<button type="button" class="btn" id="archive">${t.archived ? 'Restore from archive' : 'Archive'}</button>` : ''}
           ${isMgr ? '<button type="button" class="btn danger-text" id="delete">Delete</button>' : ''}</div>
       </div>
       <div class="detail">
@@ -48,12 +49,12 @@ export async function render(root, { user, params, navigate }) {
               </div>
             </form>
           </section>
-          <section class="card pad">
-            <h2 class="section-title">Activity history</h2>
+          <details class="card pad fold" data-fold="ticket-history"${foldOpen('ticket-history')}>
+            <summary><h2 class="section-title">Activity history · ${activity.length}</h2>${icon('down')}</summary>
             <ul class="history">
               ${activity.map((a) => `<li><span>${describeActivity(a)}</span><time title="${esc(dateTime(a.created_at))}">${esc(ago(a.created_at))}</time></li>`).join('')}
             </ul>
-          </section>
+          </details>
         </div>
         <aside class="card props">
           <div class="card-head"><h2>Details</h2></div>
@@ -65,8 +66,6 @@ export async function render(root, { user, params, navigate }) {
             ${isMgr
               ? `<select id="p-assignee"><option value="">Unassigned</option>${assignable.map((u) => `<option value="${u.id}"${u.id === t.assignee_id ? ' selected' : ''}>${esc(u.name)}</option>`).join('')}</select>`
               : `<span class="ro">${person(t.assignee_name)}</span>`}</div>
-          <div class="prop"><label for="p-category">Category</label>
-            ${isMgr ? `<select id="p-category">${opts(meta.categories, null, t.category)}</select>` : `<span class="ro">${esc(t.category)}</span>`}</div>
           <div class="prop"><label for="p-due">Due date</label>
             ${isMgr ? `<input type="date" id="p-due" value="${esc(t.due_date || '')}">`
               : `<span class="ro ${t.overdue ? 'chip-overdue' : ''}">${t.due_date ? esc(dateOnly(t.due_date)) + (t.overdue ? ' · overdue' : '') : '—'}</span>`}</div>
@@ -74,6 +73,7 @@ export async function render(root, { user, params, navigate }) {
           ${t.completed_at ? `<div class="prop"><span class="k">Completed</span><span class="ro">${esc(dateTime(t.completed_at))}</span></div>` : ''}
         </aside>
       </div>`;
+    bindFolds(root);
     bind();
   }
 
@@ -95,10 +95,20 @@ export async function render(root, { user, params, navigate }) {
   }
 
   function bind() {
-    const map = { 'p-status': 'status', 'p-priority': 'priority', 'p-assignee': 'assignee_id', 'p-category': 'category', 'p-due': 'due_date' };
+    const map = { 'p-status': 'status', 'p-priority': 'priority', 'p-assignee': 'assignee_id', 'p-due': 'due_date' };
     for (const [elId, field] of Object.entries(map)) {
       root.querySelector('#' + elId)?.addEventListener('change', (e) => update({ [field]: e.target.value || null }));
     }
+    root.querySelector('#archive')?.addEventListener('click', async (e) => {
+      e.currentTarget.disabled = true;
+      try {
+        await post(`/tickets/${id}/archive`, { archived: !t.archived });
+        toast(t.archived ? 'Restored from the archive' : 'Archived: hidden from lists and boards');
+      } catch (ex) {
+        toast(ex.message, 'err');
+      }
+      await reload();
+    });
     root.querySelector('#delete')?.addEventListener('click', () =>
       openModal({
         title: `Delete ticket #${t.id}?`,

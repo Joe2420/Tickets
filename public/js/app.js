@@ -8,6 +8,7 @@ const ROUTES = [
   { re: /^\/tickets\/new$/, load: () => import('./views/ticket-new.js') },
   { re: /^\/tickets\/(?<id>\d+)$/, load: () => import('./views/ticket-detail.js') },
   { re: /^\/tickets$/, load: () => import('./views/tickets.js') },
+  { re: /^\/calendar$/, load: () => import('./views/calendar.js') },
   { re: /^\/board$/, load: () => import('./views/board.js') },
   { re: /^\/activity$/, load: () => import('./views/activity.js') },
   { re: /^\/employees$/, load: () => import('./views/employees.js'), managerOnly: true },
@@ -16,9 +17,30 @@ const NAV = [
   { href: '#/dashboard', match: /^\/dashboard/, label: 'Dashboard', icon: 'dashboard' },
   { href: '#/tickets', match: /^\/tickets/, label: 'Tickets', icon: 'tickets' },
   { href: '#/board', match: /^\/board/, label: 'Board', icon: 'board' },
+  { href: '#/calendar', match: /^\/calendar/, label: 'Calendar', icon: 'calendar' },
   { href: '#/activity', match: /^\/activity/, label: 'Activity', icon: 'activity' },
   { href: '#/employees', match: /^\/employees/, label: 'Employees', icon: 'users', managerOnly: true },
 ];
+
+// Menu badge: how many calendar entries fall within the next 2 days (red when something is due today).
+let soonBadge = { n: 0, level: '' };
+async function refreshBadge() {
+  try {
+    const up = await get('/upcoming');
+    const days = (d) => Math.round((Date.parse(d) - Date.parse(up.today)) / 864e5);
+    const near = [...up.events, ...up.tickets].map((x) => days(x.date)).filter((n) => n >= 0 && n <= 2);
+    soonBadge = { n: near.length, level: near.includes(0) ? 'now' : 'soon' };
+    paintBadge();
+  } catch {}
+}
+function paintBadge() {
+  const a = document.querySelector('#nav a[href="#/calendar"]');
+  if (!a) return;
+  a.querySelector('.nav-badge')?.remove();
+  if (soonBadge.n) {
+    a.insertAdjacentHTML('beforeend', `<span class="nav-badge ${soonBadge.level}" aria-label="${soonBadge.n} calendar ${soonBadge.n === 1 ? 'entry' : 'entries'} in the next 2 days">${soonBadge.n}</span>`);
+  }
+}
 
 function renderNav(path) {
   const link = (n) =>
@@ -28,6 +50,8 @@ function renderNav(path) {
       ? `<div class="nav-label">Management</div>${NAV.filter((n) => n.managerOnly).map(link).join('')}`
       : '';
   document.getElementById('nav').innerHTML = NAV.filter((n) => !n.managerOnly).map(link).join('') + mgr;
+  paintBadge();
+  refreshBadge();
 }
 
 const app = document.getElementById('app');

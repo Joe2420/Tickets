@@ -5,7 +5,7 @@ import { createSession, hashPassword, purgeExpiredSessions, userFromToken, verif
 
 export const STATUSES = ['open', 'in_progress', 'waiting', 'completed'];
 export const PRIORITIES = ['low', 'medium', 'high', 'urgent'];
-export const CATEGORIES = ['IT', 'HR', 'Finance', 'Facilities', 'Operations', 'Other'];
+export const EVENT_KINDS = ['reminder', 'deadline'];
 
 const PUBLIC_DIR = resolve(fileURLToPath(new URL('../public', import.meta.url)));
 const MIME = {
@@ -57,7 +57,8 @@ const oneOf = (v, list, field) => {
   return v;
 };
 
-const shapeTicket = (r) => ({ ...r, overdue: !!r.overdue });
+// `category` (the removed department field) stays in the database but is no longer part of the API.
+const shapeTicket = ({ category, ...r }) => ({ ...r, overdue: !!r.overdue, archived: !!r.archived });
 
 export function createApp(db, { timezone = 'UTC' } = {}) {
   // "Today" for overdue checks is the calendar date in the company's time zone (Render itself runs on UTC).
@@ -65,8 +66,10 @@ export function createApp(db, { timezone = 'UTC' } = {}) {
   if (!/^[A-Za-z0-9_+\-/]+$/.test(timezone)) throw new Error('Invalid time zone name');
   const TODAY_SQL = `(now() AT TIME ZONE '${timezone}')::date`;
   const OVERDUE_SQL = `(t.status != 'completed' AND t.due_date IS NOT NULL AND t.due_date < ${TODAY_SQL})`;
+  // Archived tickets (hidden by a manager's button, only possible for finished tickets) stay out of lists, boards and the calendar. Never deleted.
+  const ARCHIVED_SQL = `(t.archived_at IS NOT NULL)`;
   const TICKET_SELECT = `
-    SELECT t.*, a.name AS assignee_name, cr.name AS creator_name, ${OVERDUE_SQL} AS overdue
+    SELECT t.*, a.name AS assignee_name, cr.name AS creator_name, ${OVERDUE_SQL} AS overdue, ${ARCHIVED_SQL} AS archived
     FROM tickets t
     LEFT JOIN users a ON a.id = t.assignee_id
     LEFT JOIN users cr ON cr.id = t.creator_id`;
@@ -166,7 +169,7 @@ export function createApp(db, { timezone = 'UTC' } = {}) {
     });
     return { ok: true };
   });
-  route('GET', '/api/meta', () => ({ statuses: STATUSES, priorities: PRIORITIES, categories: CATEGORIES }));
+  route('GET', '/api/meta', () => ({ statuses: STATUSES, priorities: PRIORITIES, eventKinds: EVENT_KINDS }));
 
   // ---------- users ----------
   route('GET', '/api/users', ({ user }) =>
@@ -240,7 +243,6 @@ export function createApp(db, { timezone = 'UTC' } = {}) {
   const SORTS = {
     id: 't.id',
     title: 'lower(t.title)',
-    category: 't.category',
     priority: `CASE t.priority WHEN 'urgent' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 ELSE 1 END`,
     status: `CASE t.status WHEN 'open' THEN 1 WHEN 'in_progress' THEN 2 WHEN 'waiting' THEN 3 ELSE 4 END`,
     assignee: 'lower(a.name)',
@@ -260,11 +262,12 @@ export function createApp(db, { timezone = 'UTC' } = {}) {
     if (query.status === 'active') where.push(`t.status != 'completed'`);
     else if (STATUSES.includes(query.status)) (where.push('t.status = ?'), params.push(query.status));
     if (PRIORITIES.includes(query.priority)) (where.push('t.priority = ?'), params.push(query.priority));
-    if (CATEGORIES.includes(query.category)) (where.push('t.category = ?'), params.push(query.category));
     if (query.assignee === 'me') (where.push('t.assignee_id = ?'), params.push(user.id));
     else if (query.assignee === 'none') where.push('t.assignee_id IS NULL');
     else if (/^\d{1,9}$/.test(query.assignee || '')) (where.push('t.assignee_id = ?'), params.push(Number(query.assignee)));
     if (query.overdue === '1') where.push(OVERDUE_SQL);
+    // Old finished tickets are hidden unless asked for, or when the user is searching (so nothing is ever unfindable).
+    if (query.archived !== '1' && !q) where.push(`NOT ${ARCHIVED_SQL}`);
     const sort = SORTS[query.sort] || SORTS.created;
     const asc = query.dir === 'asc';
     // NULLS FIRST/LAST reproduces the previous (SQLite) ordering, where NULL counts as the smallest value.
@@ -280,7 +283,6 @@ export function createApp(db, { timezone = 'UTC' } = {}) {
   route('POST', '/api/tickets', async ({ user, body }) => {
     const title = text(body.title, 'Title', { max: 200, required: true });
     const description = text(body.description, 'Description', { max: 10000 });
-    const category = oneOf(body.category, CATEGORIES, 'Category');
     const priority = oneOf(body.priority ?? 'medium', PRIORITIES, 'Priority');
     const assignee = body.assignee_id ? await parseAssignee(db, body.assignee_id) : null;
     let due = null;
@@ -291,9 +293,9 @@ export function createApp(db, { timezone = 'UTC' } = {}) {
     const ts = now();
     const id = await db.tx(async (tx) => {
       const r = await tx.get(
-        `INSERT INTO tickets (title, description, category, priority, status, creator_id, assignee_id, due_date, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?) RETURNING id`,
-        [title, description, category, priority, user.id, assignee, due, ts, ts]
+        `INSERT INTO tickets (title, description, priority, status, creator_id, assignee_id, due_date, created_at, updated_at)
+         VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?) RETURNING id`,
+        [title, description, priority, user.id, assignee, due, ts, ts]
       );
       await log(tx, r.id, user.id, 'ticket_created', {});
       if (assignee) await log(tx, r.id, user.id, 'ticket_assigned', { to: await userName(tx, assignee) });
@@ -337,11 +339,6 @@ export function createApp(db, { timezone = 'UTC' } = {}) {
         sets.push('description = ?');
         vals.push(text(body.description, 'Description', { max: 10000 }));
       }
-      if (body.category !== undefined && body.category !== t.category) {
-        sets.push('category = ?');
-        vals.push(oneOf(body.category, CATEGORIES, 'Category'));
-        events.push(['ticket_updated', { field: 'category', from: t.category, to: body.category }]);
-      }
       if (body.priority !== undefined && body.priority !== t.priority) {
         sets.push('priority = ?');
         vals.push(oneOf(body.priority, PRIORITIES, 'Priority'));
@@ -365,6 +362,10 @@ export function createApp(db, { timezone = 'UTC' } = {}) {
         const status = oneOf(body.status, STATUSES, 'Status');
         sets.push('status = ?', 'completed_at = ?');
         vals.push(status, status === 'completed' ? now() : null);
+        if (status !== 'completed' && t.archived_at) {
+          sets.push('archived_at = NULL'); // reopening a ticket brings it back
+          events.push(['ticket_unarchived', {}]);
+        }
         events.push(['status_changed', { from: t.status, to: status }]);
         if (status === 'completed') events.push(['ticket_completed', {}]);
       }
@@ -376,6 +377,45 @@ export function createApp(db, { timezone = 'UTC' } = {}) {
       return shapeTicket(await tx.get(`${TICKET_SELECT} WHERE t.id = ?`, [t.id]));
     });
   });
+
+  // Archive = hide a finished ticket from lists, boards and the calendar. Managers only; reversible; nothing is deleted.
+  route(
+    'POST',
+    '/api/tickets/archive-finished',
+    async ({ user, body }) => {
+      // Strict on purpose: a missing value must never count as 0 (which would archive everything finished).
+      const days = typeof body.days === 'string' && body.days.trim() !== '' ? Number(body.days) : body.days;
+      if (!Number.isInteger(days) || days < 0 || days > 3650) throw bad('Days must be a whole number between 0 and 3650');
+      return db.tx(async (tx) => {
+        const rows = await tx.all(
+          `UPDATE tickets SET archived_at = now()
+            WHERE status = 'completed' AND archived_at IS NULL AND completed_at < now() - (? * interval '1 day')
+            RETURNING id`,
+          [days]
+        );
+        for (const r of rows) await log(tx, r.id, user.id, 'ticket_archived', { bulk: true });
+        return { archived: rows.length };
+      });
+    },
+    { manager: true }
+  );
+  route(
+    'POST',
+    '/api/tickets/:id/archive',
+    async ({ user, params, body }) => {
+      const archive = body.archived !== false;
+      return db.tx(async (tx) => {
+        const t = await getTicket(tx, idParam(params.id), user, true);
+        if (archive && t.status !== 'completed') throw bad('Only finished tickets can be archived');
+        if (!!t.archived_at !== archive) {
+          await tx.run('UPDATE tickets SET archived_at = ? WHERE id = ?', [archive ? now() : null, t.id]);
+          await log(tx, t.id, user.id, archive ? 'ticket_archived' : 'ticket_unarchived', {});
+        }
+        return shapeTicket(await tx.get(`${TICKET_SELECT} WHERE t.id = ?`, [t.id]));
+      });
+    },
+    { manager: true }
+  );
 
   // Permanent delete. Comments and activity history of the ticket go with it (ON DELETE CASCADE).
   route(
@@ -405,6 +445,155 @@ export function createApp(db, { timezone = 'UTC' } = {}) {
       return r.id;
     });
     return { id, body: text_, created_at: ts, user_id: user.id, user_name: user.name };
+  });
+
+  // ---------- calendar ----------
+  // Reminders and deadlines are visible to everybody. Anyone may add one; the author or a manager may change or delete it.
+  const shapeEvent = (r) => r;
+  const parseEvent = (body, partial = false) => {
+    const out = {};
+    if (!partial || body.title !== undefined) out.title = text(body.title, 'Title', { max: 200, required: true });
+    if (!partial || body.notes !== undefined) out.notes = text(body.notes, 'Notes', { max: 2000 });
+    if (!partial || body.kind !== undefined) out.kind = oneOf(body.kind, EVENT_KINDS, 'Type');
+    if (!partial || body.date !== undefined) {
+      if (!isDate(body.date)) throw bad('Date must be a valid date');
+      out.event_date = body.date;
+    }
+    if (!partial || body.time !== undefined) {
+      if (body.time) {
+        if (typeof body.time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(body.time)) throw bad('Time must look like 14:30');
+        out.event_time = body.time;
+      } else out.event_time = null;
+    }
+    return out;
+  };
+  const EVENT_SELECT = `SELECT e.id, e.title, e.notes, e.kind, e.event_date AS date, e.event_time AS time, e.created_by,
+      u.name AS created_by_name, e.created_at FROM events e LEFT JOIN users u ON u.id = e.created_by`;
+
+  route('GET', '/api/calendar', async ({ user, query }) => {
+    const from = query.from;
+    const to = query.to;
+    if (!isDate(from) || !isDate(to) || to < from) throw bad('from and to must be valid dates');
+    if ((new Date(`${to}T00:00:00Z`) - new Date(`${from}T00:00:00Z`)) / 864e5 > 100) throw bad('Range too large (max 100 days)');
+    const sc = scope(user);
+    const [events, tickets] = await Promise.all([
+      db.all(`${EVENT_SELECT} WHERE e.event_date BETWEEN ? AND ? ORDER BY e.event_date, e.event_time NULLS FIRST, e.id`, [from, to]),
+      db.all(
+        `${TICKET_SELECT} WHERE ${sc.sql} AND NOT ${ARCHIVED_SQL} AND t.due_date BETWEEN ? AND ? ORDER BY t.due_date, t.id`,
+        [...sc.params, from, to]
+      ),
+    ]);
+    return {
+      today: (await db.get(`SELECT ${TODAY_SQL} AS d`)).d,
+      events: events.map(shapeEvent),
+      tickets: tickets.map((t) => ({
+        id: t.id, title: t.title, date: t.due_date, status: t.status, priority: t.priority,
+        assignee_name: t.assignee_name, overdue: !!t.overdue,
+      })),
+    };
+  });
+
+  route('POST', '/api/events', async ({ user, body }) => {
+    const e = parseEvent(body);
+    const ts = now();
+    const r = await db.get(
+      `INSERT INTO events (title, notes, kind, event_date, event_time, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      [e.title, e.notes, e.kind, e.event_date, e.event_time, user.id, ts, ts]
+    );
+    return db.get(`${EVENT_SELECT} WHERE e.id = ?`, [r.id]);
+  });
+
+  const ownEvent = async (x, params, user, lock = false) => {
+    const e = await x.get(`SELECT * FROM events WHERE id = ?${lock ? ' FOR UPDATE' : ''}`, [idParam(params.id, 'Event')]);
+    if (!e) throw new HttpError(404, 'Event not found');
+    if (user.role !== 'manager' && e.created_by !== user.id) throw new HttpError(403, 'Only the author or a manager can change this entry');
+    return e;
+  };
+
+  route('PATCH', '/api/events/:id', async ({ user, params, body }) => {
+    const changes = parseEvent(body, true);
+    const keys = Object.keys(changes);
+    if (!keys.length) throw bad('Nothing to update');
+    return db.tx(async (tx) => {
+      const e = await ownEvent(tx, params, user, true);
+      await tx.run(`UPDATE events SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`, [
+        ...keys.map((k) => changes[k]), now(), e.id,
+      ]);
+      return tx.get(`${EVENT_SELECT} WHERE e.id = ?`, [e.id]);
+    });
+  });
+
+  route('DELETE', '/api/events/:id', async ({ user, params }) => {
+    const e = await ownEvent(db, params, user);
+    await db.run('DELETE FROM events WHERE id = ?', [e.id]);
+    return { ok: true, id: e.id };
+  });
+
+  // Next 14 days: shown on the dashboard, at the top of the calendar and as a badge in the menu.
+  route('GET', '/api/upcoming', async ({ user }) => {
+    const sc = scope(user);
+    const [today, events, tickets] = await Promise.all([
+      db.get(`SELECT ${TODAY_SQL} AS d`),
+      db.all(`${EVENT_SELECT} WHERE e.event_date BETWEEN ${TODAY_SQL} AND ${TODAY_SQL} + 14 ORDER BY e.event_date, e.event_time NULLS FIRST, e.id`),
+      db.all(
+        `${TICKET_SELECT} WHERE ${sc.sql} AND t.status != 'completed' AND t.due_date BETWEEN ${TODAY_SQL} AND ${TODAY_SQL} + 14 ORDER BY t.due_date, t.id`,
+        sc.params
+      ),
+    ]);
+    return {
+      today: today.d,
+      events,
+      tickets: tickets.map((t) => ({
+        id: t.id, title: t.title, date: t.due_date, status: t.status, priority: t.priority, assignee_name: t.assignee_name, overdue: false,
+      })),
+    };
+  });
+
+  // ---------- settings and boards ----------
+  const TEAM_BOARD_VALUES = ['managers', 'everyone'];
+  const getSettings = async () => {
+    const rows = await db.all('SELECT key, value FROM settings');
+    const m = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+    return { team_board_visible_to: m.team_board_visible_to === 'everyone' ? 'everyone' : 'managers' };
+  };
+  route('GET', '/api/settings', () => getSettings());
+  route(
+    'PATCH',
+    '/api/settings',
+    async ({ body }) => {
+      const v = oneOf(body.team_board_visible_to, TEAM_BOARD_VALUES, 'Team board visibility');
+      await db.run(
+        `INSERT INTO settings (key, value) VALUES ('team_board_visible_to', ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+        [v]
+      );
+      return getSettings();
+    },
+    { manager: true }
+  );
+
+  // view=personal: tickets I created or am assigned to. view=team: every ticket, if the manager shares it with employees.
+  // Cards carry only what a card needs; can_open says whether the viewer may open the ticket page.
+  route('GET', '/api/board', async ({ user, query }) => {
+    const team = query.view === 'team';
+    let where = '(t.creator_id = ? OR t.assignee_id = ?)';
+    let params = [user.id, user.id];
+    if (team) {
+      if (user.role !== 'manager' && (await getSettings()).team_board_visible_to !== 'everyone') {
+        throw new HttpError(403, 'The team board is not shared with employees');
+      }
+      where = '1=1';
+      params = [];
+    }
+    const rows = await db.all(
+      `${TICKET_SELECT} WHERE ${where} AND NOT ${ARCHIVED_SQL} ORDER BY ${SORTS.priority} DESC, t.id DESC LIMIT 500`,
+      params
+    );
+    return rows.map((t) => ({
+      id: t.id, title: t.title, status: t.status, priority: t.priority, assignee_id: t.assignee_id, assignee_name: t.assignee_name,
+      due_date: t.due_date, overdue: !!t.overdue, completed_at: t.completed_at,
+      can_open: user.role === 'manager' || t.creator_id === user.id || t.assignee_id === user.id,
+    }));
   });
 
   // ---------- dashboard / overview ----------

@@ -1,6 +1,6 @@
 # Company HQ – Project Status
 
-_Last updated: 2026-11-26 · 7 phases complete · database migrated from SQLite to PostgreSQL (Neon)_
+_Last updated: 2026-11-28 · 7 phases complete · PostgreSQL (Neon) · calendar, ticket delete, no department, foldable activity_
 
 ## How to run
 Requires **Node 20+** (22 recommended) and a PostgreSQL database (Neon in production).
@@ -81,7 +81,8 @@ Adding a screen: create `views/x.js`, add to `ROUTES` (and `NAV`) in `app.js`.
 | Ticket overview | `#/tickets` | all (search, filters, sort, URL-synced) |
 | Ticket details | `#/tickets/:id` | all (visible tickets only) |
 | Create ticket | `#/tickets/new` | all |
-| Kanban board | `#/board` | all (drag or Alt+←/→) |
+| Personal board / Team board | `#/board` | all; Team board only if a manager shares it with employees (setting on the page) |
+| Calendar | `#/calendar` | all (month grid; reminders + deadlines + ticket due dates) |
 | Activity feed | `#/activity` | all (grouped by day, filter by type) |
 | Employee overview + admin | `#/employees` | managers only |
 
@@ -90,6 +91,8 @@ Adding a screen: create `views/x.js`, add to `ROUTES` (and `NAV`) in `app.js`.
 - Employees: see only tickets they created or are assigned; create tickets
   (may set assignee/due date at creation); change **status only** on tickets
   assigned to them (detail page or board); comment on tickets they can see.
+- Calendar: everybody sees all reminders/deadlines; anyone can add one; the author or a manager can edit/delete it.
+  Ticket due dates in the calendar follow ticket visibility (employees see only their own tickets).
 - Everyone can change their own password (other sessions are signed out).
 - Managers can add, edit, reset password for, and deactivate/reactivate users
   (cannot deactivate or change the role of their own account).
@@ -112,9 +115,22 @@ Adding a screen: create `views/x.js`, add to `ROUTES` (and `NAV`) in `app.js`.
   The tests ran through a psql-based stand-in for `pg` against a local PostgreSQL 16. Please run `npm install` and
   `npm test` yourself once (use a Neon branch or local Postgres as `TEST_DATABASE_URL`) and commit the generated `package-lock.json`.
 
+## Schema migrations (append-only, in `server/db.js`)
+1. initial schema · 2. `tickets.category` made optional (the old department values stay in the database, the API and UI no longer use them) · 3. `events` table for the calendar · 4. `settings` table (team board visibility) · 5. `tickets.archived_at` (manual archive).
+
+## Changes on 2026-11-27
+- Department/category removed from create form, ticket detail, ticket list (column + filter), board cards, dashboard rows and API.
+- "Activity history" (ticket page) and "Recent activity" (dashboard) are folded by default; the choice is remembered per browser.
+- Calendar view with month grid, add/edit/delete entries, day panel.
+- Tests: 26 checks incl. calendar permissions/ranges and legacy department data. Browser check: calendar add/edit/delete, folds, no department field, dark mode, 390px mobile.
+
+## Changes on 2026-11-28
+- **Archive (manual, manager only):** an "Archive" button on finished tickets and "Archive old finished…" on the ticket list (all finished tickets older than N days; 0 = all). Archived tickets leave the ticket list, boards and calendar; "Show archived" brings them back, search always finds them, direct links work, "Restore from archive" reverses it, reopening un-archives, dashboard totals still count them. Recorded in the ticket history. Nothing is deleted.
+- **Boards:** Personal board (tickets I created or am assigned to) and Team board (all tickets). Managers choose on the board page whether the Team board is visible to "Only managers" (default) or "Everyone". Employees see colleagues' cards but cannot open or move them.
+- **Distance cues:** "Today / in 3 h / Tomorrow / in N days" pills (red today, amber tomorrow, soft amber ≤3 days, grey ≤7), tinted calendar days, a "Coming up" strip in the calendar, a "Coming up" card on the dashboard and a badge on the Calendar menu item (entries within 2 days). "Today" always comes from the server in `APP_TIMEZONE`.
+- Tests: 30 checks (adds archive buttons + bulk, boards/visibility, upcoming).
+
 ## Known gaps / ideas for later
 - Ticket list capped at 500 rows (no pagination); board shows latest 20 completed.
-- No file attachments or notifications/email.
+- No file attachments or notifications/email; calendar has no recurring entries or email reminders.
 - Bearer tokens in localStorage; serve behind HTTPS (Render does).
-- Planned next: calendar for reminders/deadlines (new `events` table), remove the ticket "category" (department) field,
-  foldable activity history and "Recent activity".

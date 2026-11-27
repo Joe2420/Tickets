@@ -77,10 +77,10 @@ try {
   await ensureAdmin(db, { email: 'boss@test.local', password: 'bosspassword1' });
   const { call, base, server } = await serve(db);
 
-  await ok('schema init is idempotent and records one migration', async () => {
+  await ok('schema init is idempotent and records every migration', async () => {
     await initSchema(db);
     await initSchema(db);
-    assert.equal((await db.all('SELECT id FROM schema_migrations')).length, 1);
+    assert.equal((await db.all('SELECT id FROM schema_migrations')).length, 5);
     assert.equal((await db.get('SELECT COUNT(*) AS n FROM users')).n, 1);
   });
 
@@ -109,13 +109,13 @@ try {
   let ticket;
   await ok('employee creates ticket; validation works', async () => {
     assert.equal((await call('POST', '/api/tickets', { token: anna.token, body: { title: '', category: 'IT' } })).status, 400);
-    assert.equal((await call('POST', '/api/tickets', { token: anna.token, body: { title: 'Laptop', category: 'Nope' } })).status, 400);
     assert.equal((await call('POST', '/api/tickets', { token: anna.token, body: { title: 'Bad\u0000title', category: 'IT' } })).status, 400, 'NUL byte');
     assert.equal((await call('POST', '/api/tickets', { token: anna.token, body: { title: 'x', category: 'IT', due_date: '2026-02-31' } })).status, 400, 'impossible date');
     assert.equal((await call('POST', '/api/tickets', { token: anna.token, body: { title: 'x', category: 'IT', assignee_id: '99999999999' } })).status, 400, 'huge assignee id');
     const r = await call('POST', '/api/tickets', { token: anna.token, body: { title: 'Laptop broken', description: 'Screen flickers', category: 'IT', priority: 'high', due_date: '2020-01-01' } });
     assert.equal(r.status, 200);
     assert.equal(r.data.status, 'open');
+    assert.equal('category' in r.data, false, 'department is gone from the API');
     assert.equal(r.data.overdue, true);
     assert.equal(typeof r.data.id, 'number', 'ids are numbers, not strings');
     assert.equal(r.data.due_date, '2020-01-01', 'dates stay YYYY-MM-DD strings');
@@ -177,7 +177,7 @@ try {
     assert.equal((await t('q=%00x')).length, 0, 'NUL in search does not crash');
     assert.equal((await t('status=completed')).length, 1);
     assert.equal((await t('assignee=none')).length, 1);
-    assert.equal((await t('category=IT')).length, 1);
+    assert.equal((await t('category=IT')).length, 2, 'the removed department filter is ignored');
     assert.equal((await t('sort=priority&dir=desc'))[0].priority, 'high');
     const asc = await t('sort=assignee&dir=asc');
     assert.equal(asc[0].assignee_name, null, 'unassigned sorts first ascending (same as before the migration)');
@@ -228,6 +228,177 @@ try {
     assert.equal((await call('GET', '/api/me', { token: other.token })).status, 401);
     assert.equal((await call('POST', '/api/login', { body: { email: 'anna@test.local', password: 'password123' } })).status, 401);
     assert.equal((await call('POST', '/api/login', { body: { email: 'anna@test.local', password: 'newpassword1' } })).status, 200);
+  });
+
+  await ok('calendar: everyone sees events; tickets follow ticket visibility; edit/delete rules', async () => {
+    const mk = (tok, body) => call('POST', '/api/events', { token: tok, body });
+    assert.equal((await mk(anna.token, { title: '', kind: 'reminder', date: '2026-12-05' })).status, 400);
+    assert.equal((await mk(anna.token, { title: 'x', kind: 'party', date: '2026-12-05' })).status, 400);
+    assert.equal((await mk(anna.token, { title: 'x', kind: 'reminder', date: '2026-02-31' })).status, 400);
+    assert.equal((await mk(anna.token, { title: 'x', kind: 'reminder', date: '2026-12-05', time: '25:00' })).status, 400);
+    assert.equal((await mk(anna.token, { title: 'x\u0000', kind: 'reminder', date: '2026-12-05' })).status, 400);
+    const e1 = await mk(anna.token, { title: 'Team lunch', kind: 'reminder', date: '2026-12-05', time: '12:30', notes: 'Bring cards' });
+    assert.equal(e1.status, 200);
+    assert.equal(typeof e1.data.id, 'number');
+    assert.equal(e1.data.date, '2026-12-05');
+    assert.equal(e1.data.time, '12:30');
+    assert.equal(e1.data.created_by_name, 'Anna');
+    const e2 = await mk(boss.token, { title: 'Tax filing', kind: 'deadline', date: '2026-12-10' });
+    const dueTicket = (await call('POST', '/api/tickets', { token: anna.token, body: { title: 'Due in December', due_date: '2026-12-07' } })).data;
+    const range = '/api/calendar?from=2026-12-01&to=2026-12-31';
+    assert.equal((await call('GET', range)).status, 401, 'login required');
+    const mgr = (await call('GET', range, { token: boss.token })).data;
+    assert.deepEqual(mgr.events.map((e) => e.title), ['Team lunch', 'Tax filing'], 'ordered by date');
+    assert.ok(mgr.tickets.some((t) => t.id === dueTicket.id && t.date === '2026-12-07'));
+    const asAnna = (await call('GET', range, { token: anna.token })).data;
+    assert.equal(asAnna.events.length, 2, 'employees see events of others');
+    assert.ok(asAnna.tickets.some((t) => t.id === dueTicket.id));
+    const narrow = (await call('GET', '/api/calendar?from=2026-12-06&to=2026-12-09', { token: boss.token })).data;
+    assert.equal(narrow.events.length, 0);
+    assert.equal(narrow.tickets.length, 1);
+    assert.equal((await call('GET', '/api/calendar?from=2026-12-31&to=2026-12-01', { token: boss.token })).status, 400);
+    assert.equal((await call('GET', '/api/calendar?from=2020-01-01&to=2026-12-01', { token: boss.token })).status, 400, 'range cap');
+    assert.equal((await call('GET', '/api/calendar', { token: boss.token })).status, 400);
+    assert.equal((await call('PATCH', `/api/events/${e2.data.id}`, { token: anna.token, body: { title: 'hijack' } })).status, 403);
+    assert.equal((await call('DELETE', `/api/events/${e2.data.id}`, { token: anna.token })).status, 403);
+    const up = await call('PATCH', `/api/events/${e1.data.id}`, { token: anna.token, body: { title: 'Team lunch (moved)', date: '2026-12-06', time: null } });
+    assert.equal(up.status, 200);
+    assert.equal(up.data.title, 'Team lunch (moved)');
+    assert.equal(up.data.time, null);
+    assert.equal((await call('PATCH', `/api/events/${e1.data.id}`, { token: anna.token, body: {} })).status, 400);
+    assert.equal((await call('PATCH', `/api/events/${e1.data.id}`, { token: boss.token, body: { notes: 'manager edit' } })).data.notes, 'manager edit');
+    assert.equal((await call('DELETE', `/api/events/${e1.data.id}`, { token: anna.token })).status, 200);
+    assert.equal((await call('DELETE', `/api/events/${e1.data.id}`, { token: anna.token })).status, 404);
+    assert.equal((await call('DELETE', '/api/events/abc', { token: boss.token })).status, 404);
+    assert.equal((await call('DELETE', `/api/events/${e2.data.id}`, { token: boss.token })).status, 200);
+    assert.equal((await call('GET', range, { token: boss.token })).data.events.length, 0);
+  });
+
+  await ok('calendar: ticket due dates respect scoping and deleted tickets disappear', async () => {
+    const r = await call('POST', '/api/tickets', { token: boss.token, body: { title: 'Managers only', due_date: '2026-12-15' } });
+    const range = '/api/calendar?from=2026-12-01&to=2026-12-31';
+    assert.equal((await call('GET', range, { token: anna.token })).data.tickets.some((t) => t.id === r.data.id), false);
+    assert.equal((await call('GET', range, { token: boss.token })).data.tickets.some((t) => t.id === r.data.id), true);
+    await call('DELETE', `/api/tickets/${r.data.id}`, { token: boss.token });
+    assert.equal((await call('GET', range, { token: boss.token })).data.tickets.some((t) => t.id === r.data.id), false);
+  });
+
+  await ok('old department values are kept in the database but hidden from the API', async () => {
+    const r = await db.get(
+      `INSERT INTO tickets (title, category, priority, status, creator_id, created_at, updated_at) VALUES ('legacy dept', 'HR', 'low', 'open', ?, now(), now()) RETURNING id`,
+      [boss.user.id]
+    );
+    assert.equal((await db.get('SELECT category FROM tickets WHERE id = ?', [r.id])).category, 'HR');
+    const api = (await call('GET', `/api/tickets/${r.id}`, { token: boss.token })).data.ticket;
+    assert.equal('category' in api, false);
+    await db.run('DELETE FROM tickets WHERE id = ?', [r.id]);
+  });
+
+  await ok('manager archives finished tickets with a button; hidden everywhere, never deleted, reversible', async () => {
+    const mk = (title) => call('POST', '/api/tickets', { token: boss.token, body: { title, due_date: '2026-12-20' } }).then((r) => r.data);
+    const a = await mk('Archive me');
+    const keep = await mk('Keep visible');
+    const ids = async (q = '', tok = boss.token) => (await call('GET', `/api/tickets?${q}`, { token: tok })).data.map((x) => x.id);
+    assert.equal((await call('POST', `/api/tickets/${a.id}/archive`, { token: boss.token, body: {} })).status, 400, 'only finished tickets');
+    for (const x of [a, keep]) await call('PATCH', `/api/tickets/${x.id}`, { token: boss.token, body: { status: 'completed' } });
+    assert.equal((await call('POST', `/api/tickets/${a.id}/archive`, { token: anna.token, body: {} })).status, 403, 'managers only');
+    assert.equal((await call('POST', '/api/tickets/abc/archive', { token: boss.token, body: {} })).status, 404);
+    const r = await call('POST', `/api/tickets/${a.id}/archive`, { token: boss.token, body: {} });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.archived, true);
+    assert.equal((await ids()).includes(a.id), false, 'hidden in the list');
+    assert.equal((await ids()).includes(keep.id), true, 'others stay');
+    assert.equal((await ids('status=completed')).includes(a.id), false);
+    assert.equal((await ids('archived=1')).includes(a.id), true, '"Show archived" brings it back');
+    assert.equal((await call('GET', '/api/tickets?archived=1', { token: boss.token })).data.find((x) => x.id === a.id).archived, true);
+    assert.equal((await ids('q=Archive%20me')).includes(a.id), true, 'search still finds it');
+    assert.equal((await call('GET', `/api/tickets/${a.id}`, { token: boss.token })).data.ticket.archived, true, 'direct link works');
+    const cal = (await call('GET', '/api/calendar?from=2026-12-01&to=2026-12-31', { token: boss.token })).data;
+    assert.equal(cal.tickets.some((x) => x.id === a.id), false, 'not on the calendar');
+    assert.equal(cal.tickets.some((x) => x.id === keep.id), true);
+    const board = (await call('GET', '/api/board?view=team', { token: boss.token })).data.map((x) => x.id);
+    assert.equal(board.includes(a.id), false);
+    assert.equal(board.includes(keep.id), true);
+    assert.ok((await call('GET', '/api/dashboard', { token: boss.token })).data.counts.completed >= 2, 'totals still count archived tickets');
+    const types = (await call('GET', `/api/tickets/${a.id}`, { token: boss.token })).data.activity.map((x) => x.type);
+    assert.ok(types.includes('ticket_archived'), 'recorded in the history');
+    assert.equal((await call('POST', `/api/tickets/${a.id}/archive`, { token: boss.token, body: { archived: false } })).data.archived, false, 'restore');
+    assert.equal((await ids()).includes(a.id), true);
+    await call('POST', `/api/tickets/${a.id}/archive`, { token: boss.token, body: {} });
+    await call('PATCH', `/api/tickets/${a.id}`, { token: boss.token, body: { status: 'open' } });
+    assert.equal((await ids()).includes(a.id), true, 'reopening a ticket un-archives it');
+  });
+
+  await ok('bulk "archive old finished" only touches finished tickets older than the chosen days', async () => {
+    const mk = (title) => call('POST', '/api/tickets', { token: boss.token, body: { title } }).then((r) => r.data);
+    const old = await mk('Bulk old');
+    const recent = await mk('Bulk recent');
+    const open = await mk('Bulk still open');
+    for (const x of [old, recent]) await call('PATCH', `/api/tickets/${x.id}`, { token: boss.token, body: { status: 'completed' } });
+    await db.run(`UPDATE tickets SET completed_at = now() - interval '45 days' WHERE id = ?`, [old.id]);
+    const ids = async () => (await call('GET', '/api/tickets', { token: boss.token })).data.map((x) => x.id);
+    assert.equal((await call('POST', '/api/tickets/archive-finished', { token: anna.token, body: { days: 30 } })).status, 403);
+    for (const bad of [-1, 'x', 1.5, 99999, null]) {
+      assert.equal((await call('POST', '/api/tickets/archive-finished', { token: boss.token, body: { days: bad } })).status, 400, `days=${bad}`);
+    }
+    const res = await call('POST', '/api/tickets/archive-finished', { token: boss.token, body: { days: 30 } });
+    assert.equal(res.status, 200);
+    assert.equal(res.data.archived, 1, 'only the 45-day-old ticket');
+    const after = await ids();
+    assert.equal(after.includes(old.id), false);
+    assert.equal(after.includes(recent.id), true, 'recent finished ticket stays');
+    assert.equal(after.includes(open.id), true, 'open ticket stays');
+    assert.equal((await call('POST', '/api/tickets/archive-finished', { token: boss.token, body: { days: 30 } })).data.archived, 0, 'idempotent');
+    assert.equal((await call('POST', '/api/tickets/archive-finished', { token: boss.token, body: { days: 0 } })).data.archived >= 1, true, '0 days = all finished');
+    assert.equal((await ids()).includes(recent.id), false);
+    assert.equal((await db.get('SELECT COUNT(*) AS n FROM tickets WHERE id = ?', [old.id])).n, 1, 'still in the database');
+  });
+
+  await ok('personal and team board; manager decides who may see the team board', async () => {
+    assert.deepEqual((await call('GET', '/api/settings', { token: anna.token })).data, { team_board_visible_to: 'managers' }, 'private by default');
+    assert.equal((await call('GET', '/api/board?view=team', { token: anna.token })).status, 403);
+    assert.equal((await call('PATCH', '/api/settings', { token: anna.token, body: { team_board_visible_to: 'everyone' } })).status, 403);
+    assert.equal((await call('PATCH', '/api/settings', { token: boss.token, body: { team_board_visible_to: 'nobody' } })).status, 400);
+    const personal = (await call('GET', '/api/board?view=personal', { token: anna.token })).data;
+    assert.ok(personal.length > 0);
+    assert.ok(personal.every((c) => c.can_open), 'personal board only has my own tickets');
+    const own = (await call('GET', '/api/board', { token: boss.token })).data;
+    assert.ok(own.every((c) => !('description' in c)), 'cards carry no descriptions');
+    assert.equal((await call('PATCH', '/api/settings', { token: boss.token, body: { team_board_visible_to: 'everyone' } })).data.team_board_visible_to, 'everyone');
+    const team = await call('GET', '/api/board?view=team', { token: anna.token });
+    assert.equal(team.status, 200);
+    assert.ok(team.data.length > personal.length, 'team board shows everybody\'s tickets');
+    const foreign = team.data.find((c) => !c.can_open);
+    assert.ok(foreign, 'tickets of colleagues are flagged as not openable');
+    assert.equal((await call('GET', `/api/tickets/${foreign.id}`, { token: anna.token })).status, 404, 'detail page stays private');
+    assert.equal((await call('PATCH', `/api/tickets/${foreign.id}`, { token: anna.token, body: { status: 'completed' } })).status, 404, 'cannot move colleagues tickets');
+    assert.equal((await call('PATCH', '/api/settings', { token: boss.token, body: { team_board_visible_to: 'managers' } })).data.team_board_visible_to, 'managers');
+    assert.equal((await call('GET', '/api/board?view=team', { token: anna.token })).status, 403, 'switching back hides it again');
+    assert.equal((await call('GET', '/api/board?view=team', { token: boss.token })).status, 200, 'managers always see it');
+  });
+
+  await ok('upcoming: next 14 days, in the company time zone, scoped like the rest', async () => {
+    const up0 = (await call('GET', '/api/upcoming', { token: boss.token })).data;
+    assert.match(up0.today, /^\d{4}-\d{2}-\d{2}$/);
+    const plus = (n) => new Date(Date.parse(up0.today) + n * 864e5).toISOString().slice(0, 10);
+    const ev = (title, n) => call('POST', '/api/events', { token: anna.token, body: { title, kind: 'reminder', date: plus(n) } });
+    await ev('today thing', 0);
+    await ev('tomorrow thing', 1);
+    await ev('far thing', 30);
+    await ev('past thing', -2);
+    const own = (await call('POST', '/api/tickets', { token: anna.token, body: { title: 'Mine due soon', due_date: plus(3) } })).data;
+    const other = (await call('POST', '/api/tickets', { token: boss.token, body: { title: 'Boss due soon', due_date: plus(3) } })).data;
+    const done = (await call('POST', '/api/tickets', { token: anna.token, body: { title: 'Done already', due_date: plus(2) } })).data;
+    await call('PATCH', `/api/tickets/${done.id}`, { token: boss.token, body: { status: 'completed' } });
+    const a = (await call('GET', '/api/upcoming', { token: anna.token })).data;
+    assert.deepEqual(a.events.map((e) => e.title), ['today thing', 'tomorrow thing']);
+    assert.ok(a.tickets.some((x) => x.id === own.id), 'my open ticket is listed');
+    assert.equal(a.tickets.some((x) => x.id === other.id), false, 'not other people\'s tickets');
+    assert.equal(a.tickets.some((x) => x.id === done.id), false, 'not finished tickets');
+    const m = (await call('GET', '/api/upcoming', { token: boss.token })).data;
+    assert.ok(m.tickets.some((x) => x.id === other.id) && m.tickets.some((x) => x.id === own.id));
+    assert.equal(m.tickets.some((x) => x.id === done.id), false, 'finished tickets are not upcoming');
+    assert.equal((await call('GET', '/api/upcoming')).status, 401);
   });
 
   await ok('data and sessions survive an application restart', async () => {
@@ -293,7 +464,7 @@ try {
     ]);
     assert.equal(results.filter(Boolean).length, 1);
     assert.equal((await dbs[0].get('SELECT COUNT(*) AS n FROM users')).n, 1);
-    assert.equal((await dbs[0].all('SELECT id FROM schema_migrations')).length, 1);
+    assert.equal((await dbs[0].all('SELECT id FROM schema_migrations')).length, 5);
   });
 
   // ======================= SQLite -> PostgreSQL import =======================
@@ -359,6 +530,7 @@ try {
       assert.equal(t.due_date, '2025-04-01');
       assert.equal(new Date(t.created_at).toISOString(), ts);
       assert.equal((await dbC.get('SELECT active FROM users WHERE id = 7')).active, false);
+      assert.equal((await dbC.get('SELECT category FROM tickets WHERE id = 3')).category, 'IT', 'old department value imported');
       const a = await dbC.all('SELECT id, detail FROM activity ORDER BY id');
       assert.deepEqual(a[0].detail, { from: 'open', to: 'completed' });
       assert.deepEqual(a[1].detail, {}, 'unreadable detail is stored as {} and reported, not fatal');

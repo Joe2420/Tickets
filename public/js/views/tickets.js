@@ -1,10 +1,10 @@
-import { get } from '../api.js';
-import { esc, icon, person, priorityTag, statusBadge, dueLabel, shortDate, debounce, STATUS_LABEL, PRIORITY_LABEL } from '../ui.js';
+import { get, post } from '../api.js';
+import { openModal } from '../modal.js';
+import { toast, esc, icon, person, priorityTag, statusBadge, dueLabel, shortDate, debounce, STATUS_LABEL, PRIORITY_LABEL } from '../ui.js';
 
 const COLS = [
   ['id', 'ID'],
   ['title', 'Title'],
-  ['category', 'Category'],
   ['priority', 'Priority'],
   ['status', 'Status'],
   ['assignee', 'Assignee'],
@@ -22,9 +22,9 @@ export async function render(root, { user, query, navigate }) {
     q: query.get('q') || '',
     status: query.get('status') || '',
     priority: query.get('priority') || '',
-    category: query.get('category') || '',
     assignee: query.get('assignee') || '',
     overdue: query.get('overdue') === '1',
+    archived: query.get('archived') === '1',
     sort: query.get('sort') || 'created',
     dir: query.get('dir') || 'desc',
   };
@@ -44,9 +44,6 @@ export async function render(root, { user, query, navigate }) {
       <select id="priority" aria-label="Priority">
         ${opt('', 'All priorities', f.priority)}${meta.priorities.map((p) => opt(p, PRIORITY_LABEL[p], f.priority)).join('')}
       </select>
-      <select id="category" aria-label="Category">
-        ${opt('', 'All categories', f.category)}${meta.categories.map((c) => opt(c, c, f.category)).join('')}
-      </select>
       <select id="assignee" aria-label="Assignee">
         ${opt('', 'Anyone', f.assignee)}${opt('me', 'Assigned to me', f.assignee)}${opt('none', 'Unassigned', f.assignee)}
         ${users.filter((u) => u.active && u.id !== user.id).map((u) => opt(String(u.id), u.name, f.assignee)).join('')}
@@ -54,6 +51,10 @@ export async function render(root, { user, query, navigate }) {
       <div class="seg" role="group" aria-label="Overdue filter">
         <button type="button" id="overdue" class="${f.overdue ? 'on' : ''}" aria-pressed="${f.overdue}">Overdue only</button>
       </div>
+      <div class="seg" role="group" aria-label="Archived tickets">
+        <button type="button" id="archived" class="${f.archived ? 'on' : ''}" aria-pressed="${f.archived}">Show archived</button>
+      </div>
+      ${user.role === 'manager' ? '<button type="button" class="btn" id="archive-old">Archive old finished…</button>' : ''}
     </div>
     <p class="result-count" id="count"></p>
     <div class="card table-wrap"><table>
@@ -67,8 +68,9 @@ export async function render(root, { user, query, navigate }) {
   function syncUrl() {
     const p = new URLSearchParams();
     if (f.q) p.set('q', f.q);
-    for (const k of ['status', 'priority', 'category', 'assignee']) if (f[k]) p.set(k, f[k]);
+    for (const k of ['status', 'priority', 'assignee']) if (f[k]) p.set(k, f[k]);
     if (f.overdue) p.set('overdue', '1');
+    if (f.archived) p.set('archived', '1');
     if (f.sort !== 'created' || f.dir !== 'desc') (p.set('sort', f.sort), p.set('dir', f.dir));
     const qs = p.toString();
     history.replaceState(null, '', '#/tickets' + (qs ? '?' + qs : ''));
@@ -80,26 +82,26 @@ export async function render(root, { user, query, navigate }) {
     syncUrl();
     const p = new URLSearchParams();
     if (f.q) p.set('q', f.q);
-    for (const k of ['status', 'priority', 'category', 'assignee']) if (f[k]) p.set(k, f[k]);
+    for (const k of ['status', 'priority', 'assignee']) if (f[k]) p.set(k, f[k]);
     if (f.overdue) p.set('overdue', '1');
+    if (f.archived) p.set('archived', '1');
     p.set('sort', f.sort);
     p.set('dir', f.dir);
     let list;
     try {
       list = await get('/tickets?' + p);
     } catch (e) {
-      rows.innerHTML = `<tr><td colspan="8" class="empty">${esc(e.message)}</td></tr>`;
+      rows.innerHTML = `<tr><td colspan="7" class="empty">${esc(e.message)}</td></tr>`;
       return;
     }
     if (mine !== seq) return; // a newer request superseded this one
-    count.textContent = `${list.length} ${list.length === 1 ? 'ticket' : 'tickets'}${list.length === 500 ? ' (showing first 500)' : ''}`;
+    count.textContent = `${list.length} ${list.length === 1 ? 'ticket' : 'tickets'}${list.length === 500 ? ' (showing first 500)' : ''}${f.archived || f.q ? '' : ' · archived tickets are hidden'}`;
     rows.innerHTML = list.length
       ? list
           .map(
             (t) => `<tr data-id="${t.id}" tabindex="0">
               <td class="mono faint">#${t.id}</td>
-              <td class="title"><div>${esc(t.title)}</div></td>
-              <td class="muted">${esc(t.category)}</td>
+              <td class="title"><div>${esc(t.title)}${t.archived ? ' <span class="tag-archived">Archived</span>' : ''}</div></td>
               <td>${priorityTag(t.priority)}</td>
               <td>${statusBadge(t.status)}</td>
               <td>${person(t.assignee_name)}</td>
@@ -120,9 +122,30 @@ export async function render(root, { user, query, navigate }) {
   });
   const search = debounce(() => load());
   root.querySelector('#q').addEventListener('input', (e) => ((f.q = e.target.value.trim()), search()));
-  for (const k of ['status', 'priority', 'category', 'assignee']) {
+  for (const k of ['status', 'priority', 'assignee']) {
     root.querySelector('#' + k).addEventListener('change', (e) => ((f[k] = e.target.value), load()));
   }
+  root.querySelector('#archive-old')?.addEventListener('click', () =>
+    openModal({
+      title: 'Archive finished tickets',
+      intro: 'Hides finished tickets from lists, boards and the calendar. Nothing is deleted, and you can show or restore them any time.',
+      submitLabel: 'Archive',
+      fields: `<label class="field"><span>Finished more than … days ago</span>
+        <input type="number" name="days" min="0" max="3650" step="1" value="30" required>
+        <div class="hint">Use 0 to archive every finished ticket.</div></label>`,
+      onSubmit: async (form) => {
+        const r = await post('/tickets/archive-finished', { days: Number(form.days.value) });
+        toast(r.archived ? `${r.archived} ${r.archived === 1 ? 'ticket' : 'tickets'} archived` : 'No finished tickets matched');
+        load();
+      },
+    })
+  );
+  root.querySelector('#archived').addEventListener('click', (e) => {
+    f.archived = !f.archived;
+    e.currentTarget.classList.toggle('on', f.archived);
+    e.currentTarget.setAttribute('aria-pressed', f.archived);
+    load();
+  });
   root.querySelector('#overdue').addEventListener('click', (e) => {
     f.overdue = !f.overdue;
     e.currentTarget.classList.toggle('on', f.overdue);
