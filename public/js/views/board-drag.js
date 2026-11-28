@@ -45,11 +45,13 @@ export function enableDrag({ board, canMove, beforeId, onDrop, onIdle }) {
 
   // ---------- starting a drag ----------
   board.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || st || pending) return;
+    if (e.button !== 0 || pending) return;
+    // Grabbing a ticket while the previous one is still settling: let the previous one land now.
+    if (st) { if (st.settling) land(); else return; }
     const card = e.target.closest?.('.kcard.movable');
     if (!card) return;
     resetHover();
-    pending = { card, x: e.clientX, y: e.clientY, cx: e.clientX, cy: e.clientY, touch: e.pointerType !== 'mouse', timer: 0 };
+    pending = { card, pid: e.pointerId, x: e.clientX, y: e.clientY, cx: e.clientX, cy: e.clientY, touch: e.pointerType !== 'mouse', timer: 0 };
     // On touch a drag starts after a short press, so the board can still be scrolled with a swipe.
     if (pending.touch) pending.timer = setTimeout(() => pending && begin(pending.cx, pending.cy), 260);
     window.addEventListener('pointermove', onMove, { passive: false });
@@ -66,6 +68,13 @@ export function enableDrag({ board, canMove, beforeId, onDrop, onIdle }) {
   }
 
   function onMove(e) {
+    // A mouse button released outside the window (dragging up or left past the edge) never reaches the page as
+    // "pointerup". A move with no button pressed means the drag is over.
+    if (e.pointerType === 'mouse' && e.buttons === 0 && (st || pending)) {
+      if (pending) return onUp();
+      if (!st.settling) release();
+      return;
+    }
     if (pending) {
       pending.cx = e.clientX;
       pending.cy = e.clientY;
@@ -91,12 +100,22 @@ export function enableDrag({ board, canMove, beforeId, onDrop, onIdle }) {
     if (pending) { clearTimeout(pending.timer); pending = null; removeListeners(); return; }
     if (st && !st.settling) { st.col = null; release(); }
   };
+  const onLost = () => { if (st && !st.settling) { st.col = null; release(); } };
+  const onHidden = () => {
+    if (!document.hidden || !st) return;
+    // Animation frames stop in a hidden tab, so finish the drag right away.
+    if (!st.settling) { st.col = null; release(); }
+    land();
+  };
+  // Any new press while a ticket is still held means something was missed: put it down first.
+  const onStrayDown = () => { if (st && !st.settling) { st.col = null; release(); } };
   const onKey = (e) => {
     if (e.key === 'Escape' && st && !st.settling) { st.col = null; release(); }
   };
 
   function begin(px, py) {
     const card = pending.card;
+    const pid = pending.pid;
     clearTimeout(pending.timer);
     pending = null;
     if (!card.isConnected || !card.parentElement) { removeListeners(); return; }
@@ -108,17 +127,27 @@ export function enableDrag({ board, canMove, beforeId, onDrop, onIdle }) {
     card.before(ph);
     const home = card.closest('.kcol').dataset.status;
     st = {
-      card, ph, id: Number(card.dataset.id), home, col: null, w: r.width, h: r.height,
+      card, ph, pid, id: Number(card.dataset.id), home, col: null, w: r.width, h: r.height,
       ox: px - r.left, oy: py - r.top, x: r.left, y: r.top, vx: 0, vy: 0, tx: r.left, ty: r.top, px, py,
       lift: 0, rx: 0, ry: 0, rz: rz0, rz0, last: performance.now(), settling: false, settleAt: 0, raf: 0,
       homeNext: card.nextElementSibling, cols: [], reacts: new WeakMap(), others: [], dirty: true,
     };
+    // A running animation (a slide after a previous drop, the landing dip) would override the transform below and
+    // draw the held ticket in the corner of the screen, so it has to be stopped first.
+    card.getAnimations().forEach((a) => a.cancel());
+    card.classList.remove('landing');
     card.classList.add('held');
     card.style.width = r.width + 'px';
     card.style.transform = `perspective(${PERSPECTIVE}px) translate3d(${r.left}px, ${r.top}px, 0)`;
     document.body.append(card);
     board.classList.add('is-dragging');
     document.body.style.cursor = 'grabbing';
+    // Keep receiving the pointer even when it leaves the window.
+    try { document.documentElement.setPointerCapture(st.pid); } catch {}
+    window.addEventListener('lostpointercapture', onLost);
+    window.addEventListener('blur', onLost);
+    document.addEventListener('visibilitychange', onHidden);
+    window.addEventListener('pointerdown', onStrayDown, true);
     st.cols = [...board.querySelectorAll('.kcol')].map((el) => ({ el, status: el.dataset.status, list: el.querySelector('.klist') }));
     board.addEventListener('scroll', markDirty, { passive: true });
     window.addEventListener('scroll', markDirty, { passive: true });
@@ -177,6 +206,10 @@ export function enableDrag({ board, canMove, beforeId, onDrop, onIdle }) {
   // ---------- the physics loop ----------
   function frame(now) {
     if (!st) return;
+    try { step(now); } catch (err) { console.error(err); if (st) { st.col = null; st.settling = true; land(); } }
+  }
+
+  function step(now) {
     const dt = clamp((now - st.last) / 1000, 0.001, 0.032);
     st.last = now;
 
@@ -280,6 +313,11 @@ export function enableDrag({ board, canMove, beforeId, onDrop, onIdle }) {
     const { card, ph, id, col, home } = st;
     const commit = col && col.status !== home && ph.isConnected;
     cancelAnimationFrame(st.raf);
+    try { document.documentElement.releasePointerCapture(st.pid); } catch {}
+    window.removeEventListener('lostpointercapture', onLost);
+    window.removeEventListener('blur', onLost);
+    document.removeEventListener('visibilitychange', onHidden);
+    window.removeEventListener('pointerdown', onStrayDown, true);
     board.removeEventListener('scroll', markDirty);
     window.removeEventListener('scroll', markDirty);
     board.classList.remove('is-dragging');

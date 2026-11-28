@@ -146,6 +146,11 @@ Adding a screen: create `views/x.js`, add to `ROUTES` (and `NAV`) in `app.js`.
 - The board is never redrawn while a ticket is held (it is rebuilt when released), so a ticket cannot be left floating at the top left.
 - `prefers-reduced-motion` turns the physics and tilt off; machines with 2 or fewer cores skip neighbour reactions.
 
+## Environment (2026-11-28)
+- The whole application uses the board's language: a dark bench lit by one lamp (`public/js/lamp.js`, one fixed layer, so the page is never restyled while the light moves), work printed on card stock with edge thickness, dialogs as lifted sheets, the login as a perforated ticket. Dark mode is the same room with the lamp turned down.
+- Page headings and desk controls are lettered in light ink; anything on stock keeps dark ink. Panels are `.card`, `.band`, `.cal-strip`, `dialog.modal` (see the "Environment" block at the end of `styles.css`).
+- Board drag fixes: a release outside the window is detected (pointer capture, a move without a pressed button, blur/hidden tab), a new grab while the previous ticket is settling lands the previous one first, and a press that travelled is never treated as a click.
+
 ## Known gaps / ideas for later
 - Ticket list capped at 500 rows (no pagination); board shows latest 20 completed.
 - No file attachments or notifications/email; calendar has no recurring entries or email reminders.

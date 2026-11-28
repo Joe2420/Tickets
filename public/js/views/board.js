@@ -152,11 +152,14 @@ export async function render(root, { user, query }) {
 
   drag = enableDrag({ board, onIdle: (force) => { if (stale || force) { stale = false; draw(null, { force: true }); } }, canMove: (id) => { const t = tickets.find((x) => x.id === id); return !!t && canMove(t); }, beforeId, onDrop: (id, status) => move(id, status) });
 
-  // Opening a ticket lifts it toward you first.
+  // Opening a ticket lifts it toward you first. A press that travelled is a drag attempt, never a click.
+  let downAt = null;
+  board.addEventListener('pointerdown', (e) => { downAt = { x: e.clientX, y: e.clientY }; }, true);
   board.addEventListener('click', (e) => {
     const a = e.target.closest?.('a.kt');
     if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
     e.preventDefault();
+    if (downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 6) return;
     liftThenGo(a.closest('.kcard'), a.getAttribute('href'));
   });
 

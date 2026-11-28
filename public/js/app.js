@@ -1,6 +1,7 @@
 import { get, post, setToken, hasToken, setUnauthorizedHandler } from './api.js';
 import { esc, icon, avatar, toast } from './ui.js';
 import { openModal } from './modal.js';
+import { startLamp } from './lamp.js';
 
 // Routes: add new screens here (and to NAV when they should appear in the sidebar).
 const ROUTES = [
@@ -75,7 +76,7 @@ function showLogin(message = '') {
   setToken(null);
   app.innerHTML = `
     <div class="login">
-      <div class="card login-card">
+      <div class="login-wrap"><div class="card login-card">
         <div class="brand">Company HQ</div>
         <h1>Sign in</h1>
         <p class="muted" style="margin:0">Use your company account.</p>
@@ -85,7 +86,7 @@ function showLogin(message = '') {
           <div class="error-msg" id="err" role="alert">${esc(message)}</div>
           <button class="btn primary" type="submit">Sign in</button>
         </form>
-      </div>
+      </div></div>
     </div>`;
   const form = app.querySelector('#login');
   form.addEventListener('submit', async (e) => {
@@ -209,6 +210,7 @@ setUnauthorizedHandler(() => showLogin('Your session has expired. Please sign in
 window.addEventListener('hashchange', route);
 
 (async function boot() {
+  startLamp();
   if (!hasToken()) return showLogin();
   try {
     user = (await get('/me')).user;
