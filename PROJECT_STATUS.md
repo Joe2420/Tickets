@@ -137,6 +137,15 @@ Adding a screen: create `views/x.js`, add to `ROUTES` (and `NAV`) in `app.js`.
 - Font: Source Sans 3 (variable, Latin subset) is bundled in `public/fonts/` with its OFL licence, so the strict CSP needs no external font host. The server serves `.woff`/`.woff2`.
 - No new npm packages or environment variables.
 
+## Board interaction (2026-11-28)
+- The board is a workbench: recessed trays hold tickets drawn as card stock with edge thickness, a priority index edge and a perforated stub. One light source (top-left) is used everywhere.
+- Real CSS 3D (perspective, rotateX/Y) plus a small spring-physics engine in `public/js/views/board-drag.js`. No WebGL and no libraries: text has to stay sharp and accessible, and the CSP/no-build setup rules out vendoring a 3D engine here.
+- Pick up (lift, scale, deeper shadow), drag (spring-following, leans with velocity, neighbours are pushed away), drop slot that opens where the ticket will sort, landing bounce, FLIP rearrangement, hover tilt, lift when opening a ticket. Touch uses a 260 ms press; Esc cancels; Alt+arrows still moves a focused card.
+- Moves still go through `PATCH /api/tickets/:id`; the UI updates optimistically and rolls back on error.
+- A lamp (`board-light.js`) follows the pointer: the desk shows a pool of light with parallax layers, every ticket's shadow falls away from the lamp and its surface catches a highlight. Tickets rest at slightly different angles. The held ticket darkens on the side that turns away.
+- The board is never redrawn while a ticket is held (it is rebuilt when released), so a ticket cannot be left floating at the top left.
+- `prefers-reduced-motion` turns the physics and tilt off; machines with 2 or fewer cores skip neighbour reactions.
+
 ## Known gaps / ideas for later
 - Ticket list capped at 500 rows (no pagination); board shows latest 20 completed.
 - No file attachments or notifications/email; calendar has no recurring entries or email reminders.

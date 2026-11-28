@@ -340,31 +340,95 @@ td.id, td .mono.faint { color: var(--ink-3); }
 .toast.err { background: var(--s-overdue); color: #fff; }
 .loading { padding: 60px; text-align: center; color: var(--ink-3); }
 
-/* ===== Board ===== */
-.board { display: grid; grid-template-columns: repeat(4, minmax(230px, 1fr)); gap: 14px; align-items: start; overflow-x: auto; padding-bottom: 8px; }
-.kcol { background: transparent; border-top: 3px solid var(--c, var(--rule-strong)); padding: 0; min-height: 140px; }
-.kcol.st-open { --c: var(--s-open); } .kcol.st-in_progress { --c: var(--s-progress); } .kcol.st-waiting { --c: var(--s-waiting); } .kcol.st-completed { --c: var(--s-done); }
-.kcol.over .klist { background: var(--accent-wash); outline: 2px dashed var(--accent); outline-offset: -2px; }
-.kcol > header { display: flex; align-items: center; gap: 8px; padding: 8px 2px 8px; font-weight: 700; }
+/* ===== Board: a workbench with trays and card-stock tickets =====
+   One light source, top-left, everywhere: shadows fall down and to the right.
+   The 3D is real CSS 3D (perspective + rotateX/Y + translateZ), driven by pointer physics in board-drag.js. */
+.board, .kcard.held {
+  --bench: #2b3238; --bench-2: #232a2f; --tray: rgba(0, 0, 0, .26); --tray-edge: rgba(255, 255, 255, .06); --plate: #c8d0d6; --plate-dim: #8e9aa4;
+  --stock: #f4f4ef; --stock-edge-1: #cfd1c8; --stock-edge-2: #bdc0b6; --stock-ink: #17212a; --stock-ink-2: #55606a; --perf: #b9bdb3;
+}
+.board {
+  display: grid; grid-template-columns: repeat(4, minmax(240px, 1fr)); gap: 12px; align-items: stretch; overflow-x: auto;
+  padding: 14px; border-radius: 6px; position: relative;
+  --px: 0; --py: 0;
+  min-height: max(520px, calc(100dvh - 190px));
+  /* From the lamp down to the desk: a pool of light, a cutting-mat grid (nearest layer), the grain (deepest layer), the base. */
+  background:
+    radial-gradient(560px 460px at var(--lx, 16%) var(--ly, -40px), rgba(255, 244, 220, .13), rgba(255, 244, 220, .04) 45%, transparent 72%),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, .028) 0 1px, transparent 1px 48px),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, .028) 0 1px, transparent 1px 48px),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, .014) 0 1px, transparent 1px 3px),
+    linear-gradient(180deg, var(--bench), var(--bench-2));
+  background-position: 0 0, calc(var(--px) * -14px) calc(var(--py) * -12px), calc(var(--px) * -14px) calc(var(--py) * -12px), calc(var(--px) * -4px) 0, 0 0;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .06), inset 0 -40px 60px -30px rgba(0, 0, 0, .45);
+}
+:root[data-theme="dark"] .board, :root[data-theme="dark"] .kcard.held { --bench: #171c20; --bench-2: #12161a; --stock: #dfe1db; --stock-edge-1: #b3b6ad; --stock-edge-2: #9fa298; --perf: #a3a79d; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .board, :root:not([data-theme="light"]) .kcard.held { --bench: #171c20; --bench-2: #12161a; --stock: #dfe1db; --stock-edge-1: #b3b6ad; --stock-edge-2: #9fa298; --perf: #a3a79d; } }
+.kcol { background: var(--tray); border-radius: 4px; padding: 0 8px 8px; min-height: 160px; display: flex; flex-direction: column; transition: background .15s;
+  box-shadow: inset calc(var(--px, 0) * -3px) calc(3px - var(--py, 0) * 2px) 9px rgba(0, 0, 0, .52), inset 0 -1px 0 var(--tray-edge), 0 1px 0 var(--tray-edge); }
+.kcol.st-open { --c: #9aa6b0; } .kcol.st-in_progress { --c: #4f9fd6; } .kcol.st-waiting { --c: #d89a3a; } .kcol.st-completed { --c: #5aae78; }
+.kcol.over { background: rgba(255, 255, 255, .07); box-shadow: inset 0 3px 8px rgba(0, 0, 0, .5), inset 0 0 0 1px var(--c), 0 1px 0 var(--tray-edge); }
+.kcol > header { display: flex; align-items: center; gap: 8px; padding: 11px 2px 9px; color: var(--plate); font-weight: 700; letter-spacing: .01em; }
+.kcol > header::before { content: ""; width: 9px; height: 9px; background: var(--c); border-radius: 1px; box-shadow: 0 0 0 2px rgba(0, 0, 0, .35); }
 .kcol > header .dot { display: none; }
-.kcount { margin-left: auto; color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; font-weight: 600; }
-.klist { display: flex; flex-direction: column; gap: 6px; min-height: 60px; padding: 2px; }
-.kcard { background: var(--paper); border: 1px solid var(--rule); border-left: 3px solid var(--rule-strong); border-radius: var(--radius-sm); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
-.kcard:has(.pr-urgent) { border-left-color: var(--p-urgent); }
-.kcard:has(.pr-high) { border-left-color: var(--ink); }
-.kcard[draggable="true"] { cursor: grab; }
-.kcard[draggable="true"]:hover { border-color: var(--rule-strong); }
-.kcard.dragging { opacity: .45; }
-.kcard.is-overdue { border-top: 2px solid var(--s-overdue); }
-.kt { font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
-a.kt:hover { color: var(--accent-text); text-decoration: underline; }
-.kt:not(a) { color: var(--ink); }
-.km { display: flex; gap: 8px; font-size: 13px; }
-.kf { display: flex; align-items: center; gap: 10px; font-size: 13px; }
-.kf .kdue { margin-left: auto; color: var(--ink-3); }
-.kf .prio { font-size: 13px; }
-.kempty, .kmore { padding: 12px 4px; text-align: center; color: var(--ink-3); font-size: 13.5px; }
-.kmore { display: block; color: var(--accent-text); font-weight: 600; }
+.kcount { margin-left: auto; color: var(--plate-dim); font-size: 13px; font-variant-numeric: tabular-nums; font-weight: 600; }
+.klist { display: flex; flex-direction: column; gap: 10px; min-height: 60px; padding: 2px 2px 6px; flex: 1; }
+.kslot { border-radius: 4px; background: rgba(0, 0, 0, .28); box-shadow: inset 0 2px 5px rgba(0, 0, 0, .55), 0 1px 0 var(--tray-edge); flex: none; }
+
+/* The ticket: card stock with real edge thickness, a priority index edge and a perforated stub.
+   Thickness and contact shadow are stacked drop-shadows on the wrapper, so the punched notches cast correctly. */
+.kcard {
+  --lift: 0; --rx: 0deg; --ry: 0deg; --rz: 0deg; --tz: 0px; --nx: 0px; --ny: 0px; --s: 1; --pc: #6f8fa6; --mx: 50%; --my: 0%;
+  position: relative; flex: none; touch-action: pan-x pan-y; user-select: none; -webkit-user-select: none; outline: none;
+  transform: perspective(900px) translate3d(var(--nx), var(--ny), var(--tz)) rotateX(var(--rx)) rotateY(var(--ry)) rotateZ(var(--rz)) scale(var(--s));
+  transform-origin: 50% 40%; will-change: transform;
+  filter: drop-shadow(0 1px 0 var(--stock-edge-1)) drop-shadow(0 2px 0 var(--stock-edge-2))
+          drop-shadow(calc(var(--sx, 1px) + var(--lift) * 6px) calc(var(--sy, 4px) + var(--lift) * 18px) calc(3px + var(--lift) * 16px) rgba(0, 0, 0, calc(.38 + var(--lift) * .2)));
+  transition: transform .2s cubic-bezier(.2, .8, .2, 1), filter .2s;
+}
+.kcard[data-p="low"] { --pc: #a9b3ba; } .kcard[data-p="medium"] { --pc: #4f87a8; } .kcard[data-p="high"] { --pc: #d08a1f; } .kcard[data-p="urgent"] { --pc: #b3261e; }
+.kface {
+  position: relative; display: flex; flex-direction: column; gap: 5px; padding: 10px 12px 0 16px; border-radius: 3px; color: var(--stock-ink);
+  background:
+    linear-gradient(90deg, rgba(0, 0, 0, calc(var(--bl, 0) * .16)), transparent 45%),
+    linear-gradient(270deg, rgba(0, 0, 0, calc(var(--br, 0) * .16)), transparent 45%),
+    radial-gradient(190px 120px at var(--mx, 50%) var(--my, -20%), rgba(255, 252, 240, calc(.55 * var(--hl, 0))), transparent 70%), var(--stock);
+  -webkit-mask: radial-gradient(circle 5px at 0 calc(100% - 32px), #0000 96%, #000) left / 51% 100% no-repeat, radial-gradient(circle 5px at 100% calc(100% - 32px), #0000 96%, #000) right / 51% 100% no-repeat;
+  mask: radial-gradient(circle 5px at 0 calc(100% - 32px), #0000 96%, #000) left / 51% 100% no-repeat, radial-gradient(circle 5px at 100% calc(100% - 32px), #0000 96%, #000) right / 51% 100% no-repeat;
+}
+.kface::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--pc); border-radius: 3px 0 0 3px; }
+.kcard.is-overdue .kface::after { content: ""; position: absolute; right: 12px; top: 0; width: 14px; height: 6px; background: #b3261e; border-radius: 0 0 2px 2px; }
+.kcard[draggable], .kcard.movable { cursor: grab; }
+.kcard:hover { --lift: .3; --tz: 6px; }
+.kcard:focus-visible { outline: 2px solid #6cc4e8; outline-offset: 3px; }
+.kcard.held { position: fixed; left: 0; top: 0; z-index: 80; margin: 0; cursor: grabbing; pointer-events: none; transition: none; will-change: transform; }
+.board.is-dragging .kcard:not(.held) { transition: none; }
+.kcard.landing { animation: land .34s cubic-bezier(.2, .9, .3, 1) both; }
+@keyframes land {
+  0% { transform: perspective(900px) translate3d(0, 0, 18px) rotateX(5deg) rotateZ(var(--rz)) scale(1.035); filter: drop-shadow(0 1px 0 var(--stock-edge-1)) drop-shadow(0 2px 0 var(--stock-edge-2)) drop-shadow(5px 20px 18px rgba(0, 0, 0, .55)); }
+  55% { transform: perspective(900px) translate3d(0, 1px, 0) rotateX(-1.2deg) rotateZ(var(--rz)) scale(.992); }
+  100% { transform: perspective(900px) translate3d(0, 0, 0) rotateX(0) rotateZ(var(--rz)) scale(1); }
+}
+.kt { font-weight: 650; line-height: 1.3; font-size: 15px; overflow-wrap: anywhere; color: var(--stock-ink); padding-right: 14px; }
+a.kt:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+.km { display: flex; gap: 8px; font-size: 12.5px; color: var(--stock-ink-2); padding-bottom: 8px; }
+.km .faint, .kface .faint { color: var(--stock-ink-2); }
+.kf { display: flex; align-items: center; gap: 10px; font-size: 13px; height: 32px; margin: 0 -12px 0 -16px; padding: 0 12px 0 16px; border-top: 1.5px dashed var(--perf); color: var(--stock-ink); }
+.kf .kdue { margin-left: auto; color: var(--stock-ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.kf .kdue.late { color: #b3261e; font-weight: 650; }
+.kf .prio { font-size: 13px; color: var(--stock-ink); }
+.kface .pr-urgent { color: #b3261e; } 
+.kface .avatar { background: #e4e6df; color: var(--stock-ink); border-color: #c9ccc2; }
+.kempty { padding: 14px 4px; text-align: center; color: var(--plate-dim); font-size: 13.5px; }
+.kmore { display: block; padding: 10px 4px; text-align: center; color: #8fd0ee; font-weight: 600; font-size: 13.5px; }
+.klist .kempty.hide { display: none; }
+@media (prefers-reduced-motion: reduce) { .kcard, .kcard.landing { transition: none; animation: none; } }
+@media (max-width: 800px) { .board { grid-template-columns: repeat(4, 78vw); scroll-snap-type: x proximity; } .kcol { scroll-snap-align: start; } }
+
+/* Opening a ticket: the page rises into place from slightly below, as if lifted off the desk. */
+.rise { animation: rise .28s cubic-bezier(.2, .8, .2, 1) both; transform-origin: 50% 0; }
+@keyframes rise { from { opacity: 0; transform: perspective(1200px) translate3d(0, 18px, -40px) rotateX(4deg); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .rise { animation: none; } }
 .board-tools { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .board-tools .share { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--ink-2); }
 

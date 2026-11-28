@@ -145,4 +145,6 @@ export async function render(root, { user, params, navigate }) {
   }
 
   view();
+  root.classList.add("rise");
+  root.addEventListener("animationend", () => root.classList.remove("rise"), { once: true });
 }
