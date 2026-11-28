@@ -82,7 +82,7 @@ Adding a screen: create `views/x.js`, add to `ROUTES` (and `NAV`) in `app.js`.
 | Ticket details | `#/tickets/:id` | all (visible tickets only) |
 | Create ticket | `#/tickets/new` | all |
 | Personal board / Team board | `#/board` | all; Team board only if a manager shares it with employees (setting on the page) |
-| Calendar | `#/calendar` | all (month grid; reminders + deadlines + ticket due dates) |
+| Calendar | `#/calendar` | all (month grid; reminders + deadlines) |
 | Activity feed | `#/activity` | all (grouped by day, filter by type) |
 | Employee overview + admin | `#/employees` | managers only |
 
@@ -91,8 +91,7 @@ Adding a screen: create `views/x.js`, add to `ROUTES` (and `NAV`) in `app.js`.
 - Employees: see only tickets they created or are assigned; create tickets
   (may set assignee/due date at creation); change **status only** on tickets
   assigned to them (detail page or board); comment on tickets they can see.
-- Calendar: everybody sees all reminders/deadlines; anyone can add one; the author or a manager can edit/delete it.
-  Ticket due dates in the calendar follow ticket visibility (employees see only their own tickets).
+- Calendar: reminders and deadlines only (no tickets). Everybody sees all of them; anyone can add one; the author or a manager can edit/delete it.
 - Everyone can change their own password (other sessions are signed out).
 - Managers can add, edit, reset password for, and deactivate/reactivate users
   (cannot deactivate or change the role of their own account).
@@ -128,7 +127,15 @@ Adding a screen: create `views/x.js`, add to `ROUTES` (and `NAV`) in `app.js`.
 - **Archive (manual, manager only):** an "Archive" button on finished tickets and "Archive old finished…" on the ticket list (all finished tickets older than N days; 0 = all). Archived tickets leave the ticket list, boards and calendar; "Show archived" brings them back, search always finds them, direct links work, "Restore from archive" reverses it, reopening un-archives, dashboard totals still count them. Recorded in the ticket history. Nothing is deleted.
 - **Boards:** Personal board (tickets I created or am assigned to) and Team board (all tickets). Managers choose on the board page whether the Team board is visible to "Only managers" (default) or "Everyone". Employees see colleagues' cards but cannot open or move them.
 - **Distance cues:** "Today / in 3 h / Tomorrow / in N days" pills (red today, amber tomorrow, soft amber ≤3 days, grey ≤7), tinted calendar days, a "Coming up" strip in the calendar, a "Coming up" card on the dashboard and a badge on the Calendar menu item (entries within 2 days). "Today" always comes from the server in `APP_TIMEZONE`.
-- Tests: 30 checks (adds archive buttons + bulk, boards/visibility, upcoming).
+- Calendar shows reminders and deadlines only (ticket due dates removed from calendar, "Coming up" and the menu badge).
+- Tests: 29 checks (adds archive buttons + bulk, boards/visibility, upcoming).
+
+## Visual redesign (2026-11-28)
+- Neutral internal-tool look: ink sidebar, white panels on a grey desk, petrol accent, flat 3-6 px corners, no shadows except dialogs/toasts. Light and dark themes (follows the system, toggle in the sidebar).
+- Status is a small coloured square plus text, priority is plain text, avatars are neutral initials squares.
+- Dashboard: date as title, a five-cell status band (each links to the filtered list), and a day sheet (overdue tickets, then today and the next days with a time column and distance text). Right side: recently created, workload, foldable completed and activity.
+- Font: Source Sans 3 (variable, Latin subset) is bundled in `public/fonts/` with its OFL licence, so the strict CSP needs no external font host. The server serves `.woff`/`.woff2`.
+- No new npm packages or environment variables.
 
 ## Known gaps / ideas for later
 - Ticket list capped at 500 rows (no pagination); board shows latest 20 completed.

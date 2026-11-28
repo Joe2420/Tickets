@@ -13,6 +13,8 @@ const MIME = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
   '.ico': 'image/x-icon',
   '.json': 'application/json; charset=utf-8',
 };
@@ -66,7 +68,7 @@ export function createApp(db, { timezone = 'UTC' } = {}) {
   if (!/^[A-Za-z0-9_+\-/]+$/.test(timezone)) throw new Error('Invalid time zone name');
   const TODAY_SQL = `(now() AT TIME ZONE '${timezone}')::date`;
   const OVERDUE_SQL = `(t.status != 'completed' AND t.due_date IS NOT NULL AND t.due_date < ${TODAY_SQL})`;
-  // Archived tickets (hidden by a manager's button, only possible for finished tickets) stay out of lists, boards and the calendar. Never deleted.
+  // Archived tickets (hidden by a manager's button, only possible for finished tickets) stay out of lists and boards. Never deleted.
   const ARCHIVED_SQL = `(t.archived_at IS NOT NULL)`;
   const TICKET_SELECT = `
     SELECT t.*, a.name AS assignee_name, cr.name AS creator_name, ${OVERDUE_SQL} AS overdue, ${ARCHIVED_SQL} AS archived
@@ -475,22 +477,11 @@ export function createApp(db, { timezone = 'UTC' } = {}) {
     const to = query.to;
     if (!isDate(from) || !isDate(to) || to < from) throw bad('from and to must be valid dates');
     if ((new Date(`${to}T00:00:00Z`) - new Date(`${from}T00:00:00Z`)) / 864e5 > 100) throw bad('Range too large (max 100 days)');
-    const sc = scope(user);
-    const [events, tickets] = await Promise.all([
+    const [events, today] = await Promise.all([
       db.all(`${EVENT_SELECT} WHERE e.event_date BETWEEN ? AND ? ORDER BY e.event_date, e.event_time NULLS FIRST, e.id`, [from, to]),
-      db.all(
-        `${TICKET_SELECT} WHERE ${sc.sql} AND NOT ${ARCHIVED_SQL} AND t.due_date BETWEEN ? AND ? ORDER BY t.due_date, t.id`,
-        [...sc.params, from, to]
-      ),
+      db.get(`SELECT ${TODAY_SQL} AS d`),
     ]);
-    return {
-      today: (await db.get(`SELECT ${TODAY_SQL} AS d`)).d,
-      events: events.map(shapeEvent),
-      tickets: tickets.map((t) => ({
-        id: t.id, title: t.title, date: t.due_date, status: t.status, priority: t.priority,
-        assignee_name: t.assignee_name, overdue: !!t.overdue,
-      })),
-    };
+    return { today: today.d, events: events.map(shapeEvent) };
   });
 
   route('POST', '/api/events', async ({ user, body }) => {
@@ -530,24 +521,13 @@ export function createApp(db, { timezone = 'UTC' } = {}) {
     return { ok: true, id: e.id };
   });
 
-  // Next 14 days: shown on the dashboard, at the top of the calendar and as a badge in the menu.
-  route('GET', '/api/upcoming', async ({ user }) => {
-    const sc = scope(user);
-    const [today, events, tickets] = await Promise.all([
+  // Reminders and deadlines in the next 14 days: dashboard card, strip above the calendar, badge in the menu.
+  route('GET', '/api/upcoming', async () => {
+    const [today, events] = await Promise.all([
       db.get(`SELECT ${TODAY_SQL} AS d`),
       db.all(`${EVENT_SELECT} WHERE e.event_date BETWEEN ${TODAY_SQL} AND ${TODAY_SQL} + 14 ORDER BY e.event_date, e.event_time NULLS FIRST, e.id`),
-      db.all(
-        `${TICKET_SELECT} WHERE ${sc.sql} AND t.status != 'completed' AND t.due_date BETWEEN ${TODAY_SQL} AND ${TODAY_SQL} + 14 ORDER BY t.due_date, t.id`,
-        sc.params
-      ),
     ]);
-    return {
-      today: today.d,
-      events,
-      tickets: tickets.map((t) => ({
-        id: t.id, title: t.title, date: t.due_date, status: t.status, priority: t.priority, assignee_name: t.assignee_name, overdue: false,
-      })),
-    };
+    return { today: today.d, events };
   });
 
   // ---------- settings and boards ----------
@@ -611,8 +591,8 @@ export function createApp(db, { timezone = 'UTC' } = {}) {
       sc.params
     );
     const [recentCreated, recentCompleted, attention, activity, workload] = await Promise.all([
-      db.all(`${TICKET_SELECT} WHERE ${sc.sql} ORDER BY t.created_at DESC, t.id DESC LIMIT 6`, sc.params),
-      db.all(`${TICKET_SELECT} WHERE ${sc.sql} AND t.status = 'completed' ORDER BY t.completed_at DESC LIMIT 6`, sc.params),
+      db.all(`${TICKET_SELECT} WHERE ${sc.sql} AND NOT ${ARCHIVED_SQL} ORDER BY t.created_at DESC, t.id DESC LIMIT 6`, sc.params),
+      db.all(`${TICKET_SELECT} WHERE ${sc.sql} AND t.status = 'completed' AND NOT ${ARCHIVED_SQL} ORDER BY t.completed_at DESC LIMIT 6`, sc.params),
       db.all(`${TICKET_SELECT} WHERE ${sc.sql} AND ${OVERDUE_SQL} ORDER BY t.due_date ASC LIMIT 5`, sc.params),
       activityRows(sc.sql, sc.params, 12),
       user.role === 'manager' ? employeeStats() : null,

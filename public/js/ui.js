@@ -140,3 +140,14 @@ export const distBadge = (date, today, time) => {
   const d = distance(date, today, time);
   return d ? `<span class="dist ${d.level}">${esc(d.label)}</span>` : '';
 };
+
+// Short "when" text for the day sheet: "in 4 h", "tomorrow", "in 3 days"; level drives the colour.
+export function whenText(date, today, time) {
+  const d = distance(date, today, time);
+  return d ? `<span class="when ${d.level}">${esc(d.label.toLowerCase())}</span>` : '';
+}
+// Whole days between two YYYY-MM-DD dates (b - a).
+export const daysBetween = (a, b) => {
+  const u = (x) => Date.UTC(...x.split('-').map((n, i) => (i === 1 ? Number(n) - 1 : Number(n))));
+  return Math.round((u(b) - u(a)) / 864e5);
+};

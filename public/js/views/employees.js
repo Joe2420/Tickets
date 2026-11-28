@@ -13,7 +13,7 @@ export async function render(root, { user, navigate }) {
 
   root.innerHTML = `
     <div class="page-head">
-      <div><h1>Employees</h1><p>Workload per person. Select a row to see their tickets.</p></div>
+      <div><h1>Employees</h1><p class="keep">Workload per person. Select a row to see their tickets.</p></div>
       <button class="btn primary" id="add">${icon('plus')}Add employee</button>
     </div>
     <div class="card table-wrap"><table>

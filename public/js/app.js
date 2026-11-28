@@ -28,7 +28,7 @@ async function refreshBadge() {
   try {
     const up = await get('/upcoming');
     const days = (d) => Math.round((Date.parse(d) - Date.parse(up.today)) / 864e5);
-    const near = [...up.events, ...up.tickets].map((x) => days(x.date)).filter((n) => n >= 0 && n <= 2);
+    const near = up.events.map((x) => days(x.date)).filter((n) => n >= 0 && n <= 2);
     soonBadge = { n: near.length, level: near.includes(0) ? 'now' : 'soon' };
     paintBadge();
   } catch {}
@@ -47,7 +47,7 @@ function renderNav(path) {
     `<a href="${n.href}" class="${n.match.test(path) ? 'active' : ''}"${n.match.test(path) ? ' aria-current="page"' : ''}>${icon(n.icon)}${n.label}</a>`;
   const mgr =
     user.role === 'manager'
-      ? `<div class="nav-label">Management</div>${NAV.filter((n) => n.managerOnly).map(link).join('')}`
+      ? `<div class="nav-sep" role="separator"></div>${NAV.filter((n) => n.managerOnly).map(link).join('')}`
       : '';
   document.getElementById('nav').innerHTML = NAV.filter((n) => !n.managerOnly).map(link).join('') + mgr;
   paintBadge();
@@ -76,7 +76,7 @@ function showLogin(message = '') {
   app.innerHTML = `
     <div class="login">
       <div class="card login-card">
-        <div class="brand"><span class="logo">${icon('tickets')}</span>Company HQ</div>
+        <div class="brand">Company HQ</div>
         <h1>Sign in</h1>
         <p class="muted" style="margin:0">Use your company account.</p>
         <form id="login" novalidate>
@@ -110,8 +110,7 @@ function startShell() {
   app.innerHTML = `
     <div class="shell">
       <aside class="sidebar" id="sidebar">
-        <div class="brand"><span class="logo">${icon('tickets')}</span><div>Company HQ<small>Operations</small></div></div>
-        <div class="nav-label">Workspace</div>
+        <div class="brand">Company HQ</div>
         <nav class="nav" id="nav" aria-label="Main"></nav>
         <div class="side-foot" id="foot"></div>
       </aside>

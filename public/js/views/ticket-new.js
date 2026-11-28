@@ -10,7 +10,7 @@ export async function render(root, { navigate }) {
     <form class="card pad" id="form" style="max-width:760px" novalidate>
       <div class="form-grid">
         <label class="field full"><span>Title</span>
-          <input type="text" id="title" maxlength="200" placeholder="e.g. Replace the broken projector in room 3" required></label>
+          <input type="text" id="title" maxlength="200" placeholder="e.g. Send the November invoice to Fixmer" required></label>
         <label class="field full"><span>Description</span>
           <textarea id="description" maxlength="10000" placeholder="What happened, what is needed, and any context that helps."></textarea></label>
         <label class="field"><span>Priority</span>

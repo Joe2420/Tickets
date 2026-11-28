@@ -1,47 +1,59 @@
 import { get } from '../api.js';
-import { bindFolds, foldOpen, distBadge, dateOnly, esc, icon, avatar, person, priorityTag, statusBadge, ago, dueLabel, describeActivity, activityIcon } from '../ui.js';
+import { bindFolds, foldOpen, whenText, daysBetween, esc, icon, person, describeActivity, activityIcon, ago } from '../ui.js';
 
-const kpi = (href, label, status, n, sub = '') => `
-  <a class="card kpi ${status === 'overdue' && n > 0 ? 'alert' : ''}" href="${href}">
-    <div class="label"><span class="dot st-${status}"></span>${label}</div>
-    <div class="num">${n}</div>
-    <div class="sub">${sub}</div>
-  </a>`;
-
-function ticketRow(t, showAssignee = true) {
-  return `
-  <a class="row" href="#/tickets/${t.id}">
-    <span class="mono faint">#${t.id}</span>
-    <div class="grow">
-      <div class="t">${esc(t.title)}</div>
-      <div class="m">${[showAssignee ? esc(t.assignee_name || 'Unassigned') : '', t.due_date ? 'due ' + dueLabel(t) : ''].filter(Boolean).join(' · ')}</div>
-    </div>
-    ${priorityTag(t.priority)}
-  </a>`;
-}
-
-function comingUp(up) {
-  const items = [
-    ...up.events.map((e) => ({ date: e.date, time: e.time, href: `#/calendar?date=${e.date}`, label: e.title, sub: e.kind === 'deadline' ? 'Deadline' : 'Reminder', kind: e.kind })),
-    ...up.tickets.map((t) => ({ date: t.date, href: `#/tickets/${t.id}`, label: `#${t.id} ${t.title}`, sub: 'Ticket due', kind: 'ticket' })),
-  ]
-    .filter((i) => i.date <= addDays(up.today, 7))
-    .sort((a, b) => a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || ''))
-    .slice(0, 6);
-  if (!items.length) return '';
-  return `<section class="card">
-    <div class="card-head"><h2>Coming up · next 7 days</h2><a href="#/calendar">Calendar</a></div>
-    <div class="card-body">${items
-      .map((i) => `<a class="row coming" href="${i.href}"><span class="cal-chip ${i.kind}"><span>${esc(i.sub)}</span></span>
-        <div class="grow"><div class="t">${i.time ? `<span class="mono faint">${esc(i.time)}</span> ` : ''}${esc(i.label)}</div>
-        <div class="m">${esc(dateOnly(i.date))}</div></div>${distBadge(i.date, up.today, i.time)}</a>`)
-      .join('')}</div></section>`;
-}
+const longDay = new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+const shortDay = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
+const at = (ymd) => {
+  const [y, m, d] = ymd.split('-').map(Number);
+  return new Date(y, m - 1, d);
+};
 const addDays = (ymd, n) => {
   const [y, m, d] = ymd.split('-').map(Number);
-  const x = new Date(Date.UTC(y, m - 1, d + n));
-  return x.toISOString().slice(0, 10);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 };
+
+// One cell of the status band: a label, a big tabular number, a link to the filtered list.
+const cell = (href, label, status, n, extra = '') => `
+  <a href="${href}" class="${status === 'overdue' && n > 0 ? 'alert' : ''}">
+    <div class="label"><span class="dot st-${status}"></span>${label}</div>
+    <div class="n">${n}${extra}</div>
+  </a>`;
+
+// The day sheet: overdue tickets first, then each day's reminders and deadlines in a time column.
+function daySheet(d, up) {
+  const today = up.today;
+  const late = d.attention;
+  const days = [];
+  for (let i = 0; i < 7; i++) {
+    const date = addDays(today, i);
+    const items = up.events.filter((e) => e.date === date);
+    if (items.length || i === 0) days.push({ date, i, items });
+  }
+  const label = (i, date) => (i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : new Intl.DateTimeFormat(undefined, { weekday: 'long' }).format(at(date)));
+  const out = [];
+  if (late.length) {
+    out.push(`<div class="sheet-day late"><h2>Overdue</h2><span class="count">${d.counts.overdue}</span></div>`);
+    for (const t of late) {
+      const n = daysBetween(t.due_date, today);
+      out.push(`<a class="sheet-row" href="#/tickets/${t.id}"><span class="sheet-time">#${t.id}</span>
+        <span class="t">${esc(t.title)}</span><span class="who">${esc(t.assignee_name || 'Unassigned')}</span>
+        <span class="when now">${n} ${n === 1 ? 'day' : 'days'} late</span></a>`);
+    }
+  }
+  for (const day of days) {
+    out.push(`<div class="sheet-day ${day.i === 0 ? 'today' : ''}"><h2>${label(day.i, day.date)}</h2><span class="date">${esc(shortDay.format(at(day.date)))}</span></div>`);
+    if (!day.items.length) out.push('<div class="sheet-empty">Nothing scheduled. Add reminders and deadlines in the calendar.</div>');
+    for (const e of day.items) {
+      out.push(`<a class="sheet-row" href="#/calendar?date=${e.date}">
+        <span class="sheet-time ${e.time ? '' : 'allday'}">${e.time ? esc(e.time) : 'All day'}</span>
+        <span class="t">${esc(e.title)}</span><span class="kind ${e.kind}">${e.kind === 'deadline' ? 'Deadline' : 'Reminder'}</span>
+        ${whenText(e.date, today, e.time) || '<span class="when"></span>'}</a>`);
+    }
+  }
+  return out.join('');
+}
+
+const mini = (t, aux) => `<a class="mini" href="#/tickets/${t.id}"><span class="id">#${t.id}</span><span class="t">${esc(t.title)}</span><span class="aux">${esc(aux)}</span></a>`;
 
 function workloadHtml(workload) {
   const people = workload.filter((w) => w.assigned > 0 || w.role === 'employee');
@@ -49,17 +61,12 @@ function workloadHtml(workload) {
   const max = Math.max(1, ...people.map((w) => w.open));
   return people
     .map((w) => {
-      const active = w.in_progress;
       const rest = w.open - w.in_progress;
-      return `
-      <div class="load">
-        <div class="load-top">
-          ${person(w.name)}
-          <span class="load-nums"><b>${w.open}</b> open${w.overdue ? ` · <b style="color:var(--s-overdue)">${w.overdue}</b> overdue` : ''}</span>
-        </div>
-        <div class="meter" role="img" aria-label="${w.open} open tickets, ${active} in progress">
-          <i class="a" data-w="${(active / max) * 100}"></i><i class="b" data-w="${(rest / max) * 100}"></i>
-        </div>
+      return `<div class="load">
+        <div class="load-top">${person(w.name)}
+          <span class="load-nums"><b>${w.open}</b> open${w.overdue ? `, <b class="chip-overdue">${w.overdue}</b> overdue` : ''}</span></div>
+        <div class="meter" role="img" aria-label="${w.open} open tickets, ${w.in_progress} in progress">
+          <i class="a" data-w="${(w.in_progress / max) * 100}"></i><i class="b" data-w="${(rest / max) * 100}"></i></div>
       </div>`;
     })
     .join('');
@@ -69,48 +76,33 @@ export async function render(root, { user }) {
   const [d, up] = await Promise.all([get('/dashboard'), get('/upcoming')]);
   const isMgr = d.role === 'manager';
   const c = d.counts;
-  const first = user.name.split(' ')[0];
-
-  const banner =
-    c.overdue > 0
-      ? `<div class="banner">${icon('alert')}<div><b>${c.overdue} overdue ${c.overdue === 1 ? 'ticket needs' : 'tickets need'} attention</b>
-           <span class="muted"> — ${esc(d.attention[0].title)}${c.overdue > 1 ? ` and ${c.overdue - 1} more` : ''}</span></div>
-           <a href="#/tickets?overdue=1">Review</a></div>`
-      : `<div class="banner ok">${icon('checkCircle')}<div><b>Nothing is overdue.</b> <span class="muted">${isMgr ? 'The company is on track.' : 'You are all caught up.'}</span></div></div>`;
 
   root.innerHTML = `
     <div class="page-head">
-      <div>
-        <h1>${isMgr ? 'Company overview' : `Hello, ${esc(first)}`}</h1>
-        <p>${isMgr ? 'The operational state of the company at a glance.' : 'Your tickets and recent activity.'}</p>
-      </div>
+      <h1>${esc(longDay.format(at(up.today)))}</h1>
       <a class="btn primary" href="#/tickets/new">${icon('plus')}New ticket</a>
     </div>
-    ${banner}
-    <div class="kpis">
-      ${kpi('#/tickets?status=open', 'Open', 'open', c.open, 'Not started')}
-      ${kpi('#/tickets?status=in_progress', 'In progress', 'in_progress', c.in_progress, 'Being worked on')}
-      ${kpi('#/tickets?status=waiting', 'Waiting', 'waiting', c.waiting, 'Blocked or pending')}
-      ${kpi('#/tickets?status=completed&archived=1', 'Completed', 'completed', c.completed, `of ${c.total} total`)}
-      ${kpi('#/tickets?overdue=1', 'Overdue', 'overdue', c.overdue, 'Past due date')}
-    </div>
+    <nav class="band" aria-label="Tickets by status">
+      ${cell('#/tickets?status=open', 'Open', 'open', c.open)}
+      ${cell('#/tickets?status=in_progress', 'In progress', 'in_progress', c.in_progress)}
+      ${cell('#/tickets?status=waiting', 'Waiting', 'waiting', c.waiting)}
+      ${cell('#/tickets?status=completed&archived=1', 'Completed', 'completed', c.completed, `<span class="of">of ${c.total}</span>`)}
+      ${cell('#/tickets?overdue=1', 'Overdue', 'overdue', c.overdue)}
+    </nav>
     <div class="grid-2">
+      <section class="card" aria-label="Day sheet">${daySheet(d, up)}</section>
       <div class="stack">
         <section class="card">
-          <div class="card-head"><h2>Recently created</h2><a href="#/tickets">View all</a></div>
-          <div class="card-body">${d.recentCreated.length ? d.recentCreated.map((t) => ticketRow(t)).join('') : '<div class="empty">No tickets yet. Create the first one.</div>'}</div>
+          <div class="card-head"><h2>Recently created</h2><a href="#/tickets">All tickets</a></div>
+          ${d.recentCreated.length ? d.recentCreated.map((t) => mini(t, t.assignee_name || 'Unassigned')).join('') : '<div class="empty">No tickets yet. Create the first one.</div>'}
         </section>
-        <section class="card">
-          <div class="card-head"><h2>Recently completed</h2><a href="#/tickets?status=completed&archived=1">View all</a></div>
-          <div class="card-body">${d.recentCompleted.length ? d.recentCompleted.map((t) => ticketRow(t)).join('') : '<div class="empty">Completed tickets will show up here.</div>'}</div>
-        </section>
-      </div>
-      <div class="stack">
-        ${comingUp(up)}
         ${isMgr ? `<section class="card">
-          <div class="card-head"><h2>Employee workload</h2></div>
-          <div class="card-body">${workloadHtml(d.workload)}</div>
-        </section>` : ''}
+          <div class="card-head"><h2>Workload</h2><a href="#/employees">Employees</a></div>
+          ${workloadHtml(d.workload)}</section>` : ''}
+        <details class="card fold" data-fold="dash-done"${foldOpen('dash-done')}>
+          <summary class="card-head"><h2>Recently completed${d.recentCompleted.length ? ` · ${d.recentCompleted.length}` : ''}</h2>${icon('down')}</summary>
+          ${d.recentCompleted.length ? d.recentCompleted.map((t) => mini(t, t.assignee_name || '')).join('') : '<div class="empty">Completed tickets will show up here.</div>'}
+        </details>
         <details class="card fold" data-fold="dash-activity"${foldOpen('dash-activity')}>
           <summary class="card-head"><h2>Recent activity${d.activity.length ? ` · ${d.activity.length}` : ''}</h2>${icon('down')}</summary>
           <div class="feed">

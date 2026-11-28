@@ -1,6 +1,6 @@
 import { del, get, patch, post } from '../api.js';
 import { openModal } from '../modal.js';
-import { distBadge, distance, esc, icon, dateOnly, priorityTag, statusBadge, toast } from '../ui.js';
+import { distBadge, distance, esc, icon, dateOnly, toast } from '../ui.js';
 
 const pad = (n) => String(n).padStart(2, '0');
 const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -18,8 +18,8 @@ export async function render(root, { user, query, navigate }) {
   let selected = /^\d{4}-\d{2}-\d{2}$/.test(query.get('date') || '') ? query.get('date') : today;
   let cursor = parse(selected);
   cursor.setDate(1);
-  let data = { events: [], tickets: [], today };
-  let soon = { events: [], tickets: [], today };
+  let data = { events: [], today };
+  let soon = { events: [], today };
 
   const gridStart = () => {
     const d = new Date(cursor);
@@ -34,10 +34,7 @@ export async function render(root, { user, query, navigate }) {
     [data, soon] = await Promise.all([get(`/calendar?from=${ymd(start)}&to=${ymd(end)}`), get('/upcoming')]);
   }
 
-  const itemsOn = (date) => [
-    ...data.events.filter((e) => e.date === date).map((e) => ({ cls: e.kind, label: e.title, time: e.time })),
-    ...data.tickets.filter((t) => t.date === date).map((t) => ({ cls: t.overdue ? 'ticket overdue' : 'ticket', label: `#${t.id} ${t.title}` })),
-  ];
+  const itemsOn = (date) => data.events.filter((e) => e.date === date).map((e) => ({ cls: e.kind, label: e.title, time: e.time }));
 
   function view() {
     const start = gridStart();
@@ -52,18 +49,17 @@ export async function render(root, { user, query, navigate }) {
       cells.push(`<button type="button" class="cal-day${near && near.days <= 3 ? ' lvl-' + near.level : ''}${d.getMonth() !== cursor.getMonth() ? ' other' : ''}${key === today ? ' today' : ''}${key === selected ? ' sel' : ''}" data-date="${key}"
           aria-label="${esc(dayFmt.format(d))}${items.length ? `, ${items.length} ${items.length === 1 ? 'entry' : 'entries'}` : ''}" aria-pressed="${key === selected}">
           <span class="cal-top"><span class="cal-n">${d.getDate()}</span>${items.length && near && near.days <= 3 ? `<span class="dist ${near.level}">${esc(near.label)}</span>` : ''}</span>
-          ${shown.map((it) => `<span class="cal-chip ${it.cls}"><span>${esc(it.label)}</span></span>`).join('')}
+          ${shown.map((it) => `<span class="cal-chip ${it.cls}"><span>${it.time ? esc(it.time) + ' ' : ''}${esc(it.label)}</span></span>`).join('')}
           ${items.length > 3 ? `<span class="cal-more">+${items.length - 3} more</span>` : ''}
         </button>`);
     }
 
     const evs = data.events.filter((e) => e.date === selected);
-    const tks = data.tickets.filter((t) => t.date === selected);
     const canEdit = (e) => user.role === 'manager' || e.created_by === user.id;
 
     root.innerHTML = `
       <div class="page-head">
-        <div><h1>Calendar</h1><p>Reminders and deadlines everyone can see, plus the due dates of your tickets.</p></div>
+        <div><h1>Calendar</h1><p>Reminders and deadlines that everyone can see.</p></div>
         <button type="button" class="btn primary" id="add">${icon('plus')}Add entry</button>
       </div>
       <div class="cal-bar">
@@ -73,7 +69,7 @@ export async function render(root, { user, query, navigate }) {
           <button type="button" class="btn" id="today">Today</button>
           <button type="button" class="btn" id="next" aria-label="Next month">${icon('chevron')}</button>
         </div>
-        <div class="cal-legend"><span class="cal-chip reminder"><span>Reminder</span></span><span class="cal-chip deadline"><span>Deadline</span></span><span class="cal-chip ticket"><span>Ticket due</span></span></div>
+        <div class="cal-legend"><span class="cal-chip reminder"><span>Reminder</span></span><span class="cal-chip deadline"><span>Deadline</span></span></div>
       </div>
       ${strip()}
       <div class="card cal">
@@ -83,7 +79,7 @@ export async function render(root, { user, query, navigate }) {
       <section class="card pad cal-panel">
         <div class="cal-panel-head"><h2 class="section-title" style="margin:0">${esc(dayFmt.format(parse(selected)))}</h2>
           <button type="button" class="btn" id="add-day">${icon('plus')}Add to this day</button></div>
-        ${evs.length || tks.length
+        ${evs.length
           ? `<ul class="cal-list">
               ${evs.map((e) => `<li>
                   <span class="cal-chip ${e.kind}"><span>${KIND_LABEL[e.kind]}</span></span>
@@ -91,12 +87,6 @@ export async function render(root, { user, query, navigate }) {
                     ${e.notes ? `<div class="m">${esc(e.notes)}</div>` : ''}
                     <div class="m faint">Added by ${esc(e.created_by_name || 'a former employee')}</div></div>
                   ${canEdit(e) ? `<div class="cal-acts"><button type="button" class="btn ghost" data-edit="${e.id}">Edit</button><button type="button" class="btn ghost danger-text" data-del="${e.id}">Delete</button></div>` : ''}
-                </li>`).join('')}
-              ${tks.map((t) => `<li>
-                  <span class="cal-chip ticket${t.overdue ? ' overdue' : ''}"><span>Ticket due</span></span>
-                  <div class="grow"><div class="t"><a href="#/tickets/${t.id}"><span class="mono faint">#${t.id}</span> ${esc(t.title)}</a> ${t.status === 'completed' ? '' : distBadge(t.date, data.today)}</div>
-                    <div class="m">${esc(t.assignee_name || 'Unassigned')}${t.overdue ? ' · <span class="chip-overdue">overdue</span>' : ''}</div></div>
-                  ${priorityTag(t.priority)}${statusBadge(t.status)}
                 </li>`).join('')}
             </ul>`
           : '<p class="faint" style="margin:12px 0 0">Nothing planned for this day.</p>'}
@@ -107,7 +97,6 @@ export async function render(root, { user, query, navigate }) {
   function strip() {
     const items = [
       ...soon.events.map((e) => ({ date: e.date, time: e.time, label: e.title, kind: e.kind })),
-      ...soon.tickets.map((t) => ({ date: t.date, label: `#${t.id} ${t.title}`, kind: 'ticket' })),
     ]
       .filter((i) => distance(i.date, soon.today))
       .sort((a, b) => a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || ''))

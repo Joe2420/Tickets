@@ -230,7 +230,7 @@ try {
     assert.equal((await call('POST', '/api/login', { body: { email: 'anna@test.local', password: 'newpassword1' } })).status, 200);
   });
 
-  await ok('calendar: everyone sees events; tickets follow ticket visibility; edit/delete rules', async () => {
+  await ok('calendar: everyone sees reminders and deadlines (no tickets); edit/delete rules', async () => {
     const mk = (tok, body) => call('POST', '/api/events', { token: tok, body });
     assert.equal((await mk(anna.token, { title: '', kind: 'reminder', date: '2026-12-05' })).status, 400);
     assert.equal((await mk(anna.token, { title: 'x', kind: 'party', date: '2026-12-05' })).status, 400);
@@ -244,18 +244,16 @@ try {
     assert.equal(e1.data.time, '12:30');
     assert.equal(e1.data.created_by_name, 'Anna');
     const e2 = await mk(boss.token, { title: 'Tax filing', kind: 'deadline', date: '2026-12-10' });
-    const dueTicket = (await call('POST', '/api/tickets', { token: anna.token, body: { title: 'Due in December', due_date: '2026-12-07' } })).data;
+    await call('POST', '/api/tickets', { token: anna.token, body: { title: 'Due in December', due_date: '2026-12-07' } }); // ticket due dates must NOT show up in the calendar
     const range = '/api/calendar?from=2026-12-01&to=2026-12-31';
     assert.equal((await call('GET', range)).status, 401, 'login required');
     const mgr = (await call('GET', range, { token: boss.token })).data;
     assert.deepEqual(mgr.events.map((e) => e.title), ['Team lunch', 'Tax filing'], 'ordered by date');
-    assert.ok(mgr.tickets.some((t) => t.id === dueTicket.id && t.date === '2026-12-07'));
+    assert.equal('tickets' in mgr, false, 'the calendar has reminders and deadlines only');
     const asAnna = (await call('GET', range, { token: anna.token })).data;
     assert.equal(asAnna.events.length, 2, 'employees see events of others');
-    assert.ok(asAnna.tickets.some((t) => t.id === dueTicket.id));
     const narrow = (await call('GET', '/api/calendar?from=2026-12-06&to=2026-12-09', { token: boss.token })).data;
     assert.equal(narrow.events.length, 0);
-    assert.equal(narrow.tickets.length, 1);
     assert.equal((await call('GET', '/api/calendar?from=2026-12-31&to=2026-12-01', { token: boss.token })).status, 400);
     assert.equal((await call('GET', '/api/calendar?from=2020-01-01&to=2026-12-01', { token: boss.token })).status, 400, 'range cap');
     assert.equal((await call('GET', '/api/calendar', { token: boss.token })).status, 400);
@@ -272,15 +270,6 @@ try {
     assert.equal((await call('DELETE', '/api/events/abc', { token: boss.token })).status, 404);
     assert.equal((await call('DELETE', `/api/events/${e2.data.id}`, { token: boss.token })).status, 200);
     assert.equal((await call('GET', range, { token: boss.token })).data.events.length, 0);
-  });
-
-  await ok('calendar: ticket due dates respect scoping and deleted tickets disappear', async () => {
-    const r = await call('POST', '/api/tickets', { token: boss.token, body: { title: 'Managers only', due_date: '2026-12-15' } });
-    const range = '/api/calendar?from=2026-12-01&to=2026-12-31';
-    assert.equal((await call('GET', range, { token: anna.token })).data.tickets.some((t) => t.id === r.data.id), false);
-    assert.equal((await call('GET', range, { token: boss.token })).data.tickets.some((t) => t.id === r.data.id), true);
-    await call('DELETE', `/api/tickets/${r.data.id}`, { token: boss.token });
-    assert.equal((await call('GET', range, { token: boss.token })).data.tickets.some((t) => t.id === r.data.id), false);
   });
 
   await ok('old department values are kept in the database but hidden from the API', async () => {
@@ -313,9 +302,6 @@ try {
     assert.equal((await call('GET', '/api/tickets?archived=1', { token: boss.token })).data.find((x) => x.id === a.id).archived, true);
     assert.equal((await ids('q=Archive%20me')).includes(a.id), true, 'search still finds it');
     assert.equal((await call('GET', `/api/tickets/${a.id}`, { token: boss.token })).data.ticket.archived, true, 'direct link works');
-    const cal = (await call('GET', '/api/calendar?from=2026-12-01&to=2026-12-31', { token: boss.token })).data;
-    assert.equal(cal.tickets.some((x) => x.id === a.id), false, 'not on the calendar');
-    assert.equal(cal.tickets.some((x) => x.id === keep.id), true);
     const board = (await call('GET', '/api/board?view=team', { token: boss.token })).data.map((x) => x.id);
     assert.equal(board.includes(a.id), false);
     assert.equal(board.includes(keep.id), true);
@@ -377,7 +363,7 @@ try {
     assert.equal((await call('GET', '/api/board?view=team', { token: boss.token })).status, 200, 'managers always see it');
   });
 
-  await ok('upcoming: next 14 days, in the company time zone, scoped like the rest', async () => {
+  await ok('upcoming: reminders and deadlines of the next 14 days, in the company time zone', async () => {
     const up0 = (await call('GET', '/api/upcoming', { token: boss.token })).data;
     assert.match(up0.today, /^\d{4}-\d{2}-\d{2}$/);
     const plus = (n) => new Date(Date.parse(up0.today) + n * 864e5).toISOString().slice(0, 10);
@@ -386,18 +372,11 @@ try {
     await ev('tomorrow thing', 1);
     await ev('far thing', 30);
     await ev('past thing', -2);
-    const own = (await call('POST', '/api/tickets', { token: anna.token, body: { title: 'Mine due soon', due_date: plus(3) } })).data;
-    const other = (await call('POST', '/api/tickets', { token: boss.token, body: { title: 'Boss due soon', due_date: plus(3) } })).data;
-    const done = (await call('POST', '/api/tickets', { token: anna.token, body: { title: 'Done already', due_date: plus(2) } })).data;
-    await call('PATCH', `/api/tickets/${done.id}`, { token: boss.token, body: { status: 'completed' } });
     const a = (await call('GET', '/api/upcoming', { token: anna.token })).data;
     assert.deepEqual(a.events.map((e) => e.title), ['today thing', 'tomorrow thing']);
-    assert.ok(a.tickets.some((x) => x.id === own.id), 'my open ticket is listed');
-    assert.equal(a.tickets.some((x) => x.id === other.id), false, 'not other people\'s tickets');
-    assert.equal(a.tickets.some((x) => x.id === done.id), false, 'not finished tickets');
+    assert.equal('tickets' in a, false, 'reminders and deadlines only');
     const m = (await call('GET', '/api/upcoming', { token: boss.token })).data;
-    assert.ok(m.tickets.some((x) => x.id === other.id) && m.tickets.some((x) => x.id === own.id));
-    assert.equal(m.tickets.some((x) => x.id === done.id), false, 'finished tickets are not upcoming');
+    assert.deepEqual(m.events.map((e) => e.title), ['today thing', 'tomorrow thing'], 'same for everybody');
     assert.equal((await call('GET', '/api/upcoming')).status, 401);
   });
 

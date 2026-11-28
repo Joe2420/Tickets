@@ -79,7 +79,7 @@ export async function render(root, { user, query }) {
       } else {
         items = items.sort((a, b) => b.overdue - a.overdue || RANK[b.priority] - RANK[a.priority] || a.id - b.id);
       }
-      return `<section class="kcol" data-status="${s}" aria-label="${esc(STATUS_LABEL[s])}">
+      return `<section class="kcol st-${s}" data-status="${s}" aria-label="${esc(STATUS_LABEL[s])}">
         <header><span class="dot st-${s}"></span><b>${esc(STATUS_LABEL[s])}</b><span class="kcount">${total}</span></header>
         <div class="klist">${items.length ? items.map(card).join('') : '<div class="kempty">No tickets</div>'}</div>
         ${total > items.length ? `<a class="kmore" href="#/tickets?status=completed">View all ${total} completed</a>` : ''}
