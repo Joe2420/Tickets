@@ -357,9 +357,10 @@ td.id, td .mono.faint { color: var(--ink-3); }
     radial-gradient(560px 460px at var(--lx, 16%) var(--ly, -40px), rgba(255, 244, 220, .13), rgba(255, 244, 220, .04) 45%, transparent 72%),
     repeating-linear-gradient(0deg, rgba(255, 255, 255, .028) 0 1px, transparent 1px 48px),
     repeating-linear-gradient(90deg, rgba(255, 255, 255, .028) 0 1px, transparent 1px 48px),
-    repeating-linear-gradient(90deg, rgba(255, 255, 255, .014) 0 1px, transparent 1px 3px),
+    url(/img/desk.webp),
     linear-gradient(180deg, var(--bench), var(--bench-2));
-  background-position: 0 0, calc(var(--px) * -14px) calc(var(--py) * -12px), calc(var(--px) * -14px) calc(var(--py) * -12px), calc(var(--px) * -4px) 0, 0 0;
+  background-size: auto, auto, auto, 256px 256px, auto;
+  background-position: 0 0, calc(var(--px) * -14px) calc(var(--py) * -12px), calc(var(--px) * -14px) calc(var(--py) * -12px), calc(var(--px) * -4px) calc(var(--py) * -3px), 0 0;
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .06), inset 0 -40px 60px -30px rgba(0, 0, 0, .45);
 }
 :root[data-theme="dark"] .board, :root[data-theme="dark"] .kcard.held { --bench: #171c20; --bench-2: #12161a; --stock: #dfe1db; --stock-edge-1: #b3b6ad; --stock-edge-2: #9fa298; --perf: #a3a79d; }
@@ -392,7 +393,8 @@ td.id, td .mono.faint { color: var(--ink-3); }
   background:
     linear-gradient(90deg, rgba(0, 0, 0, calc(var(--bl, 0) * .16)), transparent 45%),
     linear-gradient(270deg, rgba(0, 0, 0, calc(var(--br, 0) * .16)), transparent 45%),
-    radial-gradient(190px 120px at var(--mx, 50%) var(--my, -20%), rgba(255, 252, 240, calc(.55 * var(--hl, 0))), transparent 70%), var(--stock);
+    radial-gradient(190px 120px at var(--mx, 50%) var(--my, -20%), rgba(255, 252, 240, calc(.55 * var(--hl, 0))), transparent 70%),
+    url(/img/paper.webp) 0 0 / 256px 256px, var(--stock);
   -webkit-mask: radial-gradient(circle 5px at 0 calc(100% - 32px), #0000 96%, #000) left / 51% 100% no-repeat, radial-gradient(circle 5px at 100% calc(100% - 32px), #0000 96%, #000) right / 51% 100% no-repeat;
   mask: radial-gradient(circle 5px at 0 calc(100% - 32px), #0000 96%, #000) left / 51% 100% no-repeat, radial-gradient(circle 5px at 100% calc(100% - 32px), #0000 96%, #000) right / 51% 100% no-repeat;
 }
@@ -586,12 +588,14 @@ body { background: var(--bench-2); color: var(--plate); }
     radial-gradient(760px 600px at var(--lx) var(--ly), rgba(255, 244, 220, .12), rgba(255, 244, 220, .035) 50%, transparent 74%),
     repeating-linear-gradient(0deg, rgba(255, 255, 255, .026) 0 1px, transparent 1px 48px),
     repeating-linear-gradient(90deg, rgba(255, 255, 255, .026) 0 1px, transparent 1px 48px),
+    url(/img/desk.webp),
     linear-gradient(180deg, var(--bench), var(--bench-2));
-  background-position: 0 0, calc(var(--px) * -16px) calc(var(--py) * -12px), calc(var(--px) * -16px) calc(var(--py) * -12px), 0 0;
+  background-size: auto, auto, auto, 256px 256px, auto;
+  background-position: 0 0, calc(var(--px) * -16px) calc(var(--py) * -12px), calc(var(--px) * -16px) calc(var(--py) * -12px), calc(var(--px) * -5px) calc(var(--py) * -4px), 0 0;
 }
 .shell, .login { position: relative; z-index: 1; }
 .login { background: transparent; }
-.sidebar { background: linear-gradient(180deg, #1a242d, #111a21); box-shadow: inset -1px 0 0 rgba(255, 255, 255, .06), 3px 0 18px rgba(0, 0, 0, .45); }
+.sidebar { background: url(/img/desk.webp) 0 0 / 256px 256px, linear-gradient(180deg, #1a242d, #111a21); box-shadow: inset -1px 0 0 rgba(255, 255, 255, .06), 3px 0 18px rgba(0, 0, 0, .45); }
 .nav a.active { background: rgba(255, 255, 255, .09); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05); }
 
 /* What sits on the desk is lettered in light ink; what is printed on stock keeps dark ink. */
@@ -605,7 +609,7 @@ h2.day { color: var(--plate-dim); }
 
 /* Stock: panels are sheets with edge thickness and a contact shadow that falls away from the lamp. */
 .card, .band, .cal-strip {
-  background: var(--paper); color: var(--ink); border: 0; border-radius: 3px; box-shadow: var(--paper-shadow);
+  background: url(/img/paper.webp) 0 0 / 256px 256px, var(--paper); color: var(--ink); border: 0; border-radius: 3px; box-shadow: var(--paper-shadow);
 }
 .card { position: relative; }
 .card-head { border-bottom: 1px dashed var(--rule-strong); }
@@ -641,3 +645,16 @@ dialog.modal::backdrop { background: rgba(6, 10, 13, .62); }
 .content select, .content input, .content textarea { color: #17212a; }
 .crumbs a:hover { color: var(--plate-strong); }
 .menu-btn, .topbar { color: var(--plate-strong); }
+
+/* The hand that carries a ticket (see board-hand.js) */
+.hand { position: fixed; left: 0; top: 0; pointer-events: none; background-repeat: no-repeat; will-change: transform; image-rendering: auto;
+  -webkit-mask-image: linear-gradient(to bottom right, #000 52%, transparent 96%); mask-image: linear-gradient(to bottom right, #000 52%, transparent 96%); }
+body.carrying, body.carrying * { cursor: none !important; }
+
+/* A completed ticket carries a rubber stamp; it is pressed down when the ticket is moved into Completed. */
+.kstamp { position: absolute; right: 16px; top: 12px; transform: rotate(-9deg); border: 2.5px solid #2e7048; color: #2e7048; border-radius: 4px; padding: 1px 9px 0;
+  font-weight: 800; font-size: 17px; letter-spacing: .12em; text-transform: uppercase; mix-blend-mode: multiply; opacity: .82; pointer-events: none; }
+.kstamp.press { animation: stamp .42s cubic-bezier(.2, .9, .3, 1) both; }
+@keyframes stamp { 0% { transform: rotate(-3deg) scale(2.3); opacity: 0; } 55% { transform: rotate(-9deg) scale(.94); opacity: .95; } 100% { transform: rotate(-9deg) scale(1); opacity: .82; } }
+.kcard[data-s="completed"] .kt { padding-right: 78px; }
+@media (prefers-reduced-motion: reduce) { .kstamp.press { animation: none; } }

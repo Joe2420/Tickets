@@ -10,6 +10,8 @@
 // Nothing here writes data: the board passes onDrop(id, status), which saves the change.
 // The module never mutates anything except the DOM.
 
+import { createHand, prepareHand } from './board-hand.js';
+
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Weak hardware: keep the held ticket's physics, skip the per-frame reaction of neighbours.
 const lite = reduce || (navigator.hardwareConcurrency || 4) <= 2;
@@ -21,6 +23,7 @@ export function enableDrag({ board, canMove, beforeId, onDrop, onIdle }) {
   let pending = null;
   let st = null;
   let hover = null;
+  (window.requestIdleCallback || setTimeout)(prepareHand);
 
   // ---------- hover depth (mouse only): the ticket tilts toward the pointer and catches the light ----------
   const resetHover = () => {
@@ -141,7 +144,8 @@ export function enableDrag({ board, canMove, beforeId, onDrop, onIdle }) {
     card.style.transform = `perspective(${PERSPECTIVE}px) translate3d(${r.left}px, ${r.top}px, 0)`;
     document.body.append(card);
     board.classList.add('is-dragging');
-    document.body.style.cursor = 'grabbing';
+    st.hand = createHand();
+    document.body.classList.add('carrying');
     // Keep receiving the pointer even when it leaves the window.
     try { document.documentElement.setPointerCapture(st.pid); } catch {}
     window.addEventListener('lostpointercapture', onLost);
@@ -253,6 +257,12 @@ export function enableDrag({ board, canMove, beforeId, onDrop, onIdle }) {
     el.style.setProperty('--bl', clamp(-st.ry / 9, 0, 1).toFixed(2));
     el.style.setProperty('--br', clamp(st.ry / 9, 0, 1).toFixed(2));
 
+    if (st.hand) {
+      // the pinch point: the right edge of the ticket, where it was grabbed, turned with the ticket
+      const ly = clamp(st.oy, st.h * 0.22, st.h * 0.78) - st.h / 2, lx = st.w / 2;
+      const a = (st.rz * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a);
+      st.hand.follow(st.x + st.w / 2 + (lx * c - ly * sn) * s, st.y + st.h / 2 + (lx * sn + ly * c) * s, st.rz, st.lift);
+    }
     if (!st.settling) {
       const col = colAt(st.px, st.py);
       if (col !== st.col) setTarget(col);
@@ -321,7 +331,8 @@ export function enableDrag({ board, canMove, beforeId, onDrop, onIdle }) {
     board.removeEventListener('scroll', markDirty);
     window.removeEventListener('scroll', markDirty);
     board.classList.remove('is-dragging');
-    document.body.style.cursor = '';
+    document.body.classList.remove('carrying');
+    st.hand?.release();
     for (const o of st.others) for (const p of ['--nx', '--ny', '--ry', '--tz']) o.el.style.removeProperty(p);
     board.querySelectorAll('.kcol.over').forEach((c) => c.classList.remove('over'));
     st = null;

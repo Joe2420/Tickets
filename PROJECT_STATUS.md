@@ -151,6 +151,13 @@ Adding a screen: create `views/x.js`, add to `ROUTES` (and `NAV`) in `app.js`.
 - Page headings and desk controls are lettered in light ink; anything on stock keeps dark ink. Panels are `.card`, `.band`, `.cal-strip`, `dialog.modal` (see the "Environment" block at the end of `styles.css`).
 - Board drag fixes: a release outside the window is detected (pointer capture, a move without a pressed button, blur/hidden tab), a new grab while the previous ticket is settling lands the previous one first, and a press that travelled is never treated as a click.
 
+## Hand, textures, stamp (2026-11-29)
+- A rendered 3D hand carries the ticket: `public/js/views/board-hand.js` plays two sprite layers (`public/img/hand-over.webp`, `hand-under.webp`) so the paper sits between index finger and thumb. It reaches in, pinches the ticket's right edge, follows the spring-driven card, then opens and withdraws. Sprites are made by `tools/render-hand.py` (numpy + Pillow signed-distance ray marcher, same lamp direction as the desk). The hand is skipped under reduced motion.
+- `public/img/desk.webp` and `paper.webp` are tileable grain/fibre overlays from `tools/render-textures.py`. The desk grain moves with the lamp at its own depth.
+- Completed tickets carry a rubber "Done" stamp that is pressed down after the ticket lands in Completed.
+- Dust specks drift in the lamp beam (canvas, ~30 fps, paused when the tab is hidden, off on reduced motion and weak machines).
+- The server MIME map now includes `.webp` and `.png`.
+
 ## Known gaps / ideas for later
 - Ticket list capped at 500 rows (no pagination); board shows latest 20 completed.
 - No file attachments or notifications/email; calendar has no recurring entries or email reminders.

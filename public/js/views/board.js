@@ -64,9 +64,10 @@ export async function render(root, { user, query }) {
 
   function card(t) {
     const movable = canMove(t);
-    return `<article class="kcard${t.overdue ? ' is-overdue' : ''}${movable ? ' movable' : ''}" data-id="${t.id}" data-p="${esc(t.priority)}" style="--rz:${(((t.id * 37) % 11) - 5) / 12}deg" tabindex="0"
+    return `<article class="kcard${t.overdue ? ' is-overdue' : ''}${movable ? ' movable' : ''}" data-id="${t.id}" data-p="${esc(t.priority)}" data-s="${esc(t.status)}" style="--rz:${(((t.id * 37) % 11) - 5) / 12}deg" tabindex="0"
         aria-label="#${t.id} ${esc(t.title)}, ${esc(STATUS_LABEL[t.status])}${t.overdue ? ', overdue' : ''}">
       <div class="kface">
+        ${t.status === 'completed' ? '<span class="kstamp">Done</span>' : ''}
         ${t.can_open ? `<a href="#/tickets/${t.id}" draggable="false" class="kt">${esc(t.title)}</a>` : `<span class="kt">${esc(t.title)}</span>`}
         <div class="km"><span class="mono">#${t.id}</span></div>
         <div class="kf">
@@ -123,7 +124,13 @@ export async function render(root, { user, query }) {
         if (Math.abs(dx) + Math.abs(dy) > 1) c.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.2,.85,.25,1.05)' });
       });
     }
-    if (opts.land) landFx(board.querySelector(`.kcard[data-id="${opts.land}"]`));
+    if (opts.land) {
+      const el = board.querySelector(`.kcard[data-id="${opts.land}"]`);
+      landFx(el);
+      // the stamp comes down just after the ticket has landed
+      const stamp = el?.querySelector('.kstamp');
+      if (stamp) { stamp.style.visibility = 'hidden'; setTimeout(() => { stamp.style.visibility = ''; stamp.classList.add('press'); }, 260); }
+    }
   }
 
   async function move(id, status, focus = false, fromDrag = false) {
